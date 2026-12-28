@@ -79,10 +79,10 @@ final class DeduplicationEngineTests: XCTestCase {
         _ = container
         let applePayAccount = try XCTUnwrap(context.fetch(FetchDescriptor<Account>()).first)
         let foodCategory = try XCTUnwrap(
-            context.fetch(FetchDescriptor<Category>()).first(where: { $0.name == "식비" })
+            context.fetch(FetchDescriptor<MyMoney.Category>()).first(where: { $0.name == "식비" })
         )
         let cafeCategory = try XCTUnwrap(
-            context.fetch(FetchDescriptor<Category>()).first(where: { $0.name == "카페·간식" })
+            context.fetch(FetchDescriptor<MyMoney.Category>()).first(where: { $0.name == "카페·간식" })
         )
 
         let baseDate = Date(timeIntervalSince1970: 1_798_000_000)
@@ -138,8 +138,8 @@ final class DeduplicationEngineTests: XCTestCase {
         let (restoredApplePay, restoredNotification) = try DeduplicationEngine.unmerge(mergedTx, in: context)
         XCTAssertFalse(restoredApplePay.isMerged)
         XCTAssertFalse(restoredNotification.isMerged)
-        XCTAssertEqual(restoredApplePay.source, .applePay)
-        XCTAssertEqual(restoredNotification.source, .notification)
+        XCTAssertEqual(restoredApplePay.source, TransactionSource.applePay)
+        XCTAssertEqual(restoredNotification.source, TransactionSource.notification)
         XCTAssertEqual(restoredApplePay.merchant, "샘플카페")
         XCTAssertEqual(restoredNotification.merchant, "샘플카페 본점")
         XCTAssertEqual(restoredApplePay.account?.id, applePayAccount.id)
@@ -369,7 +369,7 @@ final class BackupCodecTests: XCTestCase {
         try DefaultDataSeeder.seedIfNeeded(in: sourceContext)
 
         let account = try XCTUnwrap(sourceContext.fetch(FetchDescriptor<Account>()).first)
-        let category = try XCTUnwrap(sourceContext.fetch(FetchDescriptor<Category>()).first)
+        let category = try XCTUnwrap(sourceContext.fetch(FetchDescriptor<MyMoney.Category>()).first)
 
         sourceContext.insert(
             Transaction(
