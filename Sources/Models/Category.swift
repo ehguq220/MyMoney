@@ -13,6 +13,9 @@ final class Category {
     @Relationship(deleteRule: .nullify, inverse: \Transaction.category)
     var transactions: [Transaction] = []
 
+    @Relationship(deleteRule: .nullify, inverse: \RecurringRule.category)
+    var recurringRules: [RecurringRule] = []
+
     init(
         id: UUID = UUID(),
         name: String,

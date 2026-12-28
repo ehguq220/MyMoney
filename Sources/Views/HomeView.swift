@@ -5,6 +5,10 @@ struct HomeView: View {
     let onRequestAddTransaction: () -> Void
 
     @Query(sort: \Transaction.date, order: .reverse) private var allTransactions: [Transaction]
+    @Query(sort: \Budget.createdAt) private var budgets: [Budget]
+    @Query(sort: \Category.sortOrder) private var categories: [Category]
+    @Query(sort: \Goal.createdAt) private var goals: [Goal]
+    @Query(sort: \RecurringRule.name) private var recurringRules: [RecurringRule]
 
     @State private var displayedMonth: Date = .now
     @State private var weeklyReferenceDate: Date = .now
@@ -15,6 +19,37 @@ struct HomeView: View {
 
     private var aggregatableTransactions: [AggregatableTransaction] {
         TransactionAggregator.snapshot(allTransactions)
+    }
+
+    private var analyticsTransactions: [AnalyticsTransaction] {
+        InsightsAnalytics.snapshot(allTransactions)
+    }
+
+    private var budgetOverview: BudgetOverview {
+        InsightsAnalytics.evaluateBudgets(
+            budgets: InsightsAnalytics.budgetInputs(budgets, categories: categories),
+            transactions: analyticsTransactions,
+            targetMonth: displayedMonth,
+            asOf: .now,
+            calendar: calendar
+        )
+    }
+
+    private var categoryBreakdown: [CategorySpendingItem] {
+        InsightsAnalytics.categoryBreakdown(
+            transactions: analyticsTransactions,
+            targetMonth: displayedMonth,
+            calendar: calendar
+        )
+    }
+
+    private var subscriptionOverview: SubscriptionOverview {
+        InsightsAnalytics.subscriptionOverview(
+            rules: InsightsAnalytics.recurringRuleInputs(recurringRules),
+            asOf: .now,
+            horizonDays: 7,
+            calendar: calendar
+        )
     }
 
     private var monthlySummary: MonthlySummary {
@@ -80,6 +115,13 @@ struct HomeView: View {
                             },
                             isCurrentWeek: isViewingCurrentWeek
                         )
+                        HomeBudgetsCard(overview: budgetOverview)
+                        HomeCategoryDonutCard(
+                            items: categoryBreakdown,
+                            totalMonthlySpending: monthlySummary.netExpense
+                        )
+                        HomeSubscriptionsCard(overview: subscriptionOverview)
+                        HomeGoalsCard(goals: goals)
                         transactionListSection
                     }
                     .padding(.horizontal, 16)

@@ -2,6 +2,7 @@ import SwiftUI
 
 enum AppTab: String, CaseIterable, Identifiable {
     case home
+    case insights
     case more
 
     var id: String { rawValue }
@@ -9,6 +10,7 @@ enum AppTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .home: return "홈"
+        case .insights: return "인사이트"
         case .more: return "더보기"
         }
     }
@@ -16,6 +18,7 @@ enum AppTab: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .home: return "house.fill"
+        case .insights: return "chart.bar.xaxis"
         case .more: return "ellipsis.circle.fill"
         }
     }
@@ -33,6 +36,8 @@ struct MainTabView: View {
                 switch selectedTab {
                 case .home:
                     HomeView(onRequestAddTransaction: { isShowingAddSheet = true })
+                case .insights:
+                    InsightsHubView()
                 case .more:
                     MoreView()
                 }
@@ -40,7 +45,7 @@ struct MainTabView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             floatingBottomBar
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
                 .padding(.bottom, 12)
         }
         .sheet(isPresented: $isShowingAddSheet) {
@@ -51,8 +56,8 @@ struct MainTabView: View {
     }
 
     private var floatingBottomBar: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 4) {
+        HStack(spacing: 10) {
+            HStack(spacing: 2) {
                 ForEach(AppTab.allCases) { tab in
                     let isSelected = selectedTab == tab
                     Button {
@@ -60,14 +65,15 @@ struct MainTabView: View {
                             selectedTab = tab
                         }
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             Image(systemName: tab.icon)
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                             Text(tab.title)
-                                .font(.subheadline.weight(.semibold))
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
                         }
                         .foregroundStyle(isSelected ? Color.black : AppTheme.secondaryText)
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, 14)
                         .padding(.vertical, 12)
                         .background {
                             if isSelected {
@@ -96,7 +102,7 @@ struct MainTabView: View {
                 Image(systemName: "plus")
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(Color.black)
-                    .frame(width: 52, height: 52)
+                    .frame(width: 50, height: 50)
                     .background(Circle().fill(Color.white))
                     .shadow(color: Color.black.opacity(0.55), radius: 14, y: 6)
             }

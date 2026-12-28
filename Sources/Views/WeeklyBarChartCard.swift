@@ -133,7 +133,7 @@ struct WeeklyBarChartCard: View {
 
     private func barFill(isSelected: Bool, hasSpending: Bool) -> Color {
         if isSelected {
-            return .white
+            return AppTheme.toggleLavender
         }
         return hasSpending ? Color.white.opacity(0.38) : Color.white.opacity(0.10)
     }

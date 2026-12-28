@@ -94,3 +94,17 @@ enum ShortcutLogStatus: String, Codable, Sendable, CaseIterable, Identifiable {
         }
     }
 }
+
+enum RecurringCycle: String, Codable, Sendable, CaseIterable, Identifiable {
+    case monthly
+    case yearly
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .monthly: return "매월"
+        case .yearly: return "매년"
+        }
+    }
+}

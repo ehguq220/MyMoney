@@ -12,6 +12,9 @@ final class Account {
     @Relationship(deleteRule: .nullify, inverse: \Transaction.account)
     var transactions: [Transaction] = []
 
+    @Relationship(deleteRule: .nullify, inverse: \RecurringRule.account)
+    var recurringRules: [RecurringRule] = []
+
     var type: AccountType {
         get { AccountType(rawValue: typeRaw) ?? .credit }
         set { typeRaw = newValue.rawValue }

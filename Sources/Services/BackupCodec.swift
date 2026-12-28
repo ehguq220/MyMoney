@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct BackupPayload: Codable, Sendable, Equatable {
-    static let currentSchemaVersion = 1
+    static let currentSchemaVersion = 2
 
     let schemaVersion: Int
     let exportedAt: Date
@@ -13,6 +13,9 @@ struct BackupPayload: Codable, Sendable, Equatable {
     let transactions: [TransactionDTO]
     let merchantCategoryCaches: [MerchantCategoryCacheDTO]
     let shortcutDebugLogs: [ShortcutDebugLogDTO]
+    let budgets: [BudgetDTO]
+    let goals: [GoalDTO]
+    let recurringRules: [RecurringRuleDTO]
 
     struct AccountDTO: Codable, Sendable, Equatable {
         let id: UUID
@@ -59,6 +62,86 @@ struct BackupPayload: Codable, Sendable, Equatable {
         let status: ShortcutLogStatus
         let reason: String
     }
+
+    struct BudgetDTO: Codable, Sendable, Equatable {
+        let id: UUID
+        let categoryId: UUID?
+        let monthlyLimit: Int
+        let createdAt: Date
+    }
+
+    struct GoalDTO: Codable, Sendable, Equatable {
+        let id: UUID
+        let title: String
+        let sfSymbol: String
+        let targetAmount: Int
+        let currentAmount: Int
+        let createdAt: Date
+    }
+
+    struct RecurringRuleDTO: Codable, Sendable, Equatable {
+        let id: UUID
+        let name: String
+        let amount: Int
+        let cycle: RecurringCycle
+        let billingDay: Int
+        let billingMonth: Int?
+        let categoryId: UUID?
+        let accountId: UUID?
+        let isActive: Bool
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case exportedAt
+        case accounts
+        case categories
+        case transactions
+        case merchantCategoryCaches
+        case shortcutDebugLogs
+        case budgets
+        case goals
+        case recurringRules
+    }
+
+    init(
+        schemaVersion: Int = BackupPayload.currentSchemaVersion,
+        exportedAt: Date,
+        accounts: [AccountDTO],
+        categories: [CategoryDTO],
+        transactions: [TransactionDTO],
+        merchantCategoryCaches: [MerchantCategoryCacheDTO],
+        shortcutDebugLogs: [ShortcutDebugLogDTO],
+        budgets: [BudgetDTO] = [],
+        goals: [GoalDTO] = [],
+        recurringRules: [RecurringRuleDTO] = []
+    ) {
+        self.schemaVersion = schemaVersion
+        self.exportedAt = exportedAt
+        self.accounts = accounts
+        self.categories = categories
+        self.transactions = transactions
+        self.merchantCategoryCaches = merchantCategoryCaches
+        self.shortcutDebugLogs = shortcutDebugLogs
+        self.budgets = budgets
+        self.goals = goals
+        self.recurringRules = recurringRules
+    }
+
+    /// Supports backward-compatible decoding of v1.0 backup JSON files where `budgets`, `goals`, and `recurringRules` are absent.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+        self.exportedAt = try container.decode(Date.self, forKey: .exportedAt)
+        self.accounts = try container.decode([AccountDTO].self, forKey: .accounts)
+        self.categories = try container.decode([CategoryDTO].self, forKey: .categories)
+        self.transactions = try container.decode([TransactionDTO].self, forKey: .transactions)
+        self.merchantCategoryCaches = try container.decode([MerchantCategoryCacheDTO].self, forKey: .merchantCategoryCaches)
+        self.shortcutDebugLogs = try container.decode([ShortcutDebugLogDTO].self, forKey: .shortcutDebugLogs)
+        self.budgets = try container.decodeIfPresent([BudgetDTO].self, forKey: .budgets) ?? []
+        self.goals = try container.decodeIfPresent([GoalDTO].self, forKey: .goals) ?? []
+        self.recurringRules = try container.decodeIfPresent([RecurringRuleDTO].self, forKey: .recurringRules) ?? []
+    }
 }
 
 struct BackupRestoreSummary: Sendable, Equatable {
@@ -67,6 +150,9 @@ struct BackupRestoreSummary: Sendable, Equatable {
     let transactionCount: Int
     let cacheCount: Int
     let logCount: Int
+    let budgetCount: Int
+    let goalCount: Int
+    let recurringRuleCount: Int
 }
 
 enum BackupCodecError: LocalizedError, Sendable {
@@ -143,7 +229,7 @@ enum BackupCodec {
             throw BackupCodecError.corruptedData(error.localizedDescription)
         }
 
-        guard payload.schemaVersion <= BackupPayload.currentSchemaVersion else {
+        guard payload.schemaVersion >= 1, payload.schemaVersion <= BackupPayload.currentSchemaVersion else {
             throw BackupCodecError.unsupportedSchemaVersion(payload.schemaVersion)
         }
         return payload
@@ -165,6 +251,15 @@ enum BackupCodec {
         )
         let logs = try context.fetch(
             FetchDescriptor<ShortcutDebugLog>(sortBy: [SortDescriptor(\.timestamp, order: .reverse)])
+        )
+        let budgets = try context.fetch(
+            FetchDescriptor<Budget>(sortBy: [SortDescriptor(\.createdAt, order: .forward)])
+        )
+        let goals = try context.fetch(
+            FetchDescriptor<Goal>(sortBy: [SortDescriptor(\.createdAt, order: .forward)])
+        )
+        let recurringRules = try context.fetch(
+            FetchDescriptor<RecurringRule>(sortBy: [SortDescriptor(\.name, order: .forward)])
         )
 
         let payload = BackupPayload(
@@ -220,6 +315,37 @@ enum BackupCodec {
                     status: $0.status,
                     reason: $0.reason
                 )
+            },
+            budgets: budgets.map {
+                BackupPayload.BudgetDTO(
+                    id: $0.id,
+                    categoryId: $0.categoryId,
+                    monthlyLimit: $0.monthlyLimit,
+                    createdAt: $0.createdAt
+                )
+            },
+            goals: goals.map {
+                BackupPayload.GoalDTO(
+                    id: $0.id,
+                    title: $0.title,
+                    sfSymbol: $0.sfSymbol,
+                    targetAmount: $0.targetAmount,
+                    currentAmount: $0.currentAmount,
+                    createdAt: $0.createdAt
+                )
+            },
+            recurringRules: recurringRules.map {
+                BackupPayload.RecurringRuleDTO(
+                    id: $0.id,
+                    name: $0.name,
+                    amount: $0.amount,
+                    cycle: $0.cycle,
+                    billingDay: $0.billingDay,
+                    billingMonth: $0.billingMonth,
+                    categoryId: $0.category?.id,
+                    accountId: $0.account?.id,
+                    isActive: $0.isActive
+                )
             }
         )
 
@@ -231,9 +357,18 @@ enum BackupCodec {
         // Validate the full payload before modifying any existing SwiftData state.
         let payload = try decode(data)
 
-        // Delete existing models cleanly (transactions first so relationships release cleanly).
+        // Delete existing models cleanly (dependent records first so relationships release cleanly).
         for tx in try context.fetch(FetchDescriptor<Transaction>()) {
             context.delete(tx)
+        }
+        for rule in try context.fetch(FetchDescriptor<RecurringRule>()) {
+            context.delete(rule)
+        }
+        for budget in try context.fetch(FetchDescriptor<Budget>()) {
+            context.delete(budget)
+        }
+        for goal in try context.fetch(FetchDescriptor<Goal>()) {
+            context.delete(goal)
         }
         for cache in try context.fetch(FetchDescriptor<MerchantCategoryCache>()) {
             context.delete(cache)
@@ -327,6 +462,43 @@ enum BackupCodec {
             context.insert(log)
         }
 
+        for dto in payload.budgets {
+            let budget = Budget(
+                id: dto.id,
+                categoryId: dto.categoryId,
+                monthlyLimit: dto.monthlyLimit,
+                createdAt: dto.createdAt
+            )
+            context.insert(budget)
+        }
+
+        for dto in payload.goals {
+            let goal = Goal(
+                id: dto.id,
+                title: dto.title,
+                sfSymbol: dto.sfSymbol,
+                targetAmount: dto.targetAmount,
+                currentAmount: dto.currentAmount,
+                createdAt: dto.createdAt
+            )
+            context.insert(goal)
+        }
+
+        for dto in payload.recurringRules {
+            let rule = RecurringRule(
+                id: dto.id,
+                name: dto.name,
+                amount: dto.amount,
+                cycle: dto.cycle,
+                billingDay: dto.billingDay,
+                billingMonth: dto.billingMonth,
+                category: dto.categoryId.flatMap { categoriesById[$0] },
+                account: dto.accountId.flatMap { accountsById[$0] },
+                isActive: dto.isActive
+            )
+            context.insert(rule)
+        }
+
         try context.save()
 
         return BackupRestoreSummary(
@@ -334,7 +506,10 @@ enum BackupCodec {
             categoryCount: payload.categories.count,
             transactionCount: payload.transactions.count,
             cacheCount: restoredCacheCount,
-            logCount: sortedLogs.count
+            logCount: sortedLogs.count,
+            budgetCount: payload.budgets.count,
+            goalCount: payload.goals.count,
+            recurringRuleCount: payload.recurringRules.count
         )
     }
 }

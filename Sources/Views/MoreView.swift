@@ -7,6 +7,10 @@ struct MoreView: View {
 
     @Query(sort: \Account.createdAt) private var accounts: [Account]
     @Query(sort: \Category.sortOrder) private var categories: [Category]
+    @Query(sort: \Transaction.date, order: .reverse) private var transactions: [Transaction]
+    @Query(sort: \Budget.createdAt) private var budgets: [Budget]
+    @Query(sort: \Goal.createdAt) private var goals: [Goal]
+    @Query(sort: \RecurringRule.name) private var recurringRules: [RecurringRule]
     @Query(sort: \ShortcutDebugLog.timestamp, order: .reverse) private var debugLogs: [ShortcutDebugLog]
 
     @State private var isExportingBackup = false
@@ -20,12 +24,8 @@ struct MoreView: View {
     @State private var alertTitle: String = ""
     @State private var alertMessage: String?
 
-    private var defaultApplePayAccountId: UUID? {
-        accounts.first(where: { $0.isDefaultApplePay })?.id
-    }
-
     private var appVersionLabel: String {
-        let shortVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+        let shortVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.0"
         let buildNumber = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         return "MyMoney v\(shortVersion) (\(buildNumber))"
     }
@@ -36,12 +36,12 @@ struct MoreView: View {
                 AppTheme.background.ignoresSafeArea()
 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 16) {
+                    VStack(spacing: 18) {
                         headerTitle
                         applePaySection
+                        assetsSection
                         managementSection
-                        backupSection
-                        diagnosticsSection
+                        dataAndDebugSection
                         footerSection
                     }
                     .padding(.horizontal, 16)
@@ -73,7 +73,7 @@ struct MoreView: View {
                 handleImportSelection(result)
             }
             .confirmationDialog(
-                "현재 저장된 모든 계좌·카테고리·거래·캐시·로그를 백업 파일 내용으로 교체할까요?",
+                "현재 저장된 모든 데이터(계좌·카테고리·거래·예산·목표·구독·캐시·로그)를 백업 파일 내용으로 교체할까요?",
                 isPresented: $isConfirmingRestore,
                 titleVisibility: .visible
             ) {
@@ -122,7 +122,7 @@ struct MoreView: View {
                 .foregroundStyle(AppTheme.secondaryText)
 
             if accounts.isEmpty {
-                Text("등록된 결제수단이 없습니다. 아래 결제수단 관리에서 추가해 주세요.")
+                Text("등록된 결제수단이 없습니다. 아래 계좌 관리에서 추가해 주세요.")
                     .font(.caption)
                     .foregroundStyle(AppTheme.tertiaryText)
             } else {
@@ -164,107 +164,152 @@ struct MoreView: View {
         .darkCardStyle(cornerRadius: 20)
     }
 
+    private var assetsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("자산")
+
+            VStack(spacing: 0) {
+                NavigationLink {
+                    BudgetManagementView()
+                } label: {
+                    menuRow(icon: "chart.pie.fill", title: "예산 관리", trailingText: "\(budgets.count)개")
+                }
+                .buttonStyle(.plain)
+
+                Divider().overlay(AppTheme.border).padding(.leading, 52)
+
+                NavigationLink {
+                    GoalManagementView()
+                } label: {
+                    menuRow(icon: "target", title: "목표 관리", trailingText: "\(goals.count)개")
+                }
+                .buttonStyle(.plain)
+
+                Divider().overlay(AppTheme.border).padding(.leading, 52)
+
+                NavigationLink {
+                    RecurringManagementView()
+                } label: {
+                    menuRow(
+                        icon: "repeat",
+                        title: "반복(구독) 관리",
+                        trailingText: "\(recurringRules.filter(\.isActive).count)개 활성"
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Divider().overlay(AppTheme.border).padding(.leading, 52)
+
+                NavigationLink {
+                    AccountManagementView()
+                } label: {
+                    menuRow(icon: "creditcard.fill", title: "계좌 관리", trailingText: "\(accounts.count)개")
+                }
+                .buttonStyle(.plain)
+            }
+            .darkCardStyle(cornerRadius: 20)
+        }
+    }
+
     private var managementSection: some View {
-        VStack(spacing: 0) {
-            NavigationLink {
-                AccountManagementView()
-            } label: {
-                menuRow(
-                    icon: "creditcard.fill",
-                    title: "결제수단 관리",
-                    trailingText: "\(accounts.count)개"
-                )
-            }
-            .buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("관리")
 
-            Divider().overlay(AppTheme.border).padding(.leading, 52)
-
-            NavigationLink {
-                CategoryManagementView()
-            } label: {
-                menuRow(
-                    icon: "square.grid.2x2.fill",
-                    title: "카테고리 관리",
-                    trailingText: "\(categories.count)개"
-                )
-            }
-            .buttonStyle(.plain)
-        }
-        .darkCardStyle(cornerRadius: 20)
-    }
-
-    private var backupSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("데이터 백업 및 복원")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(AppTheme.primaryText)
-
-            Text("모든 거래, 계좌, 카테고리, 가맹점 캐시를 JSON 파일로 Files 앱에 직접 백업하거나 복원합니다.")
-                .font(.caption)
-                .foregroundStyle(AppTheme.secondaryText)
-
-            HStack(spacing: 10) {
-                Button {
-                    prepareAndExportBackup()
+            VStack(spacing: 0) {
+                NavigationLink {
+                    CategoryManagementView()
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "square.and.arrow.up")
-                        Text("백업 내보내기")
-                            .fontWeight(.semibold)
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(Color.black)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 13)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(Color.white)
-                    )
+                    menuRow(icon: "square.grid.2x2.fill", title: "카테고리 관리", trailingText: "\(categories.count)개")
                 }
                 .buttonStyle(.plain)
 
-                Button {
-                    isImportingBackup = true
+                Divider().overlay(AppTheme.border).padding(.leading, 52)
+
+                NavigationLink {
+                    AllTransactionsView()
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "square.and.arrow.down")
-                        Text("백업 복원하기")
-                            .fontWeight(.semibold)
-                    }
-                    .font(.subheadline)
+                    menuRow(icon: "list.bullet.rectangle", title: "전체 거래", trailingText: "\(transactions.count)건")
+                }
+                .buttonStyle(.plain)
+            }
+            .darkCardStyle(cornerRadius: 20)
+        }
+    }
+
+    private var dataAndDebugSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("데이터 및 디버그")
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text("백업 내보내기 / 복원 (v2 스키마 · v1 호환)")
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(AppTheme.primaryText)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 13)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(AppTheme.surfaceElevated)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(AppTheme.border, lineWidth: 1)
+
+                Text("거래, 계좌, 카테고리, 예산, 목표, 구독, 가맹점 캐시를 JSON 파일로 Files 앱에 백업하거나 복원합니다.")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.secondaryText)
+
+                HStack(spacing: 10) {
+                    Button {
+                        prepareAndExportBackup()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "square.and.arrow.up")
+                            Text("백업 내보내기")
+                                .fontWeight(.semibold)
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(Color.black)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.white)
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        isImportingBackup = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "square.and.arrow.down")
+                            Text("백업 복원하기")
+                                .fontWeight(.semibold)
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.primaryText)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(AppTheme.surfaceElevated)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(AppTheme.border, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(18)
+            .darkCardStyle(cornerRadius: 20)
+
+            VStack(spacing: 0) {
+                NavigationLink {
+                    ShortcutDebugLogsView()
+                } label: {
+                    menuRow(
+                        icon: "terminal.fill",
+                        title: "단축어 디버그 로그",
+                        trailingText: "최근 \(debugLogs.count)건"
                     )
                 }
                 .buttonStyle(.plain)
             }
+            .darkCardStyle(cornerRadius: 20)
         }
-        .padding(18)
-        .darkCardStyle(cornerRadius: 20)
-    }
-
-    private var diagnosticsSection: some View {
-        VStack(spacing: 0) {
-            NavigationLink {
-                ShortcutDebugLogsView()
-            } label: {
-                menuRow(
-                    icon: "terminal.fill",
-                    title: "단축어 디버그 로그",
-                    trailingText: "최근 \(debugLogs.count)건"
-                )
-            }
-            .buttonStyle(.plain)
-        }
-        .darkCardStyle(cornerRadius: 20)
     }
 
     private var footerSection: some View {
@@ -272,6 +317,13 @@ struct MoreView: View {
             .font(.caption2.monospaced())
             .foregroundStyle(AppTheme.tertiaryText)
             .padding(.top, 8)
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(AppTheme.secondaryText)
+            .padding(.horizontal, 6)
     }
 
     private func menuRow(icon: String, title: String, trailingText: String) -> some View {
@@ -337,7 +389,6 @@ struct MoreView: View {
 
             do {
                 let data = try Data(contentsOf: url)
-                // Pre-validate JSON before prompting the user for confirmation.
                 _ = try BackupCodec.decode(data)
                 pendingRestoreData = data
                 isConfirmingRestore = true
@@ -355,7 +406,7 @@ struct MoreView: View {
         do {
             let summary = try BackupCodec.restoreBackup(from: data, into: modelContext)
             alertTitle = "백업 복원 완료"
-            alertMessage = "계좌 \(summary.accountCount)개, 카테고리 \(summary.categoryCount)개, 거래 \(summary.transactionCount)건, 캐시 \(summary.cacheCount)건을 복원했습니다."
+            alertMessage = "계좌 \(summary.accountCount)개, 카테고리 \(summary.categoryCount)개, 거래 \(summary.transactionCount)건, 예산 \(summary.budgetCount)개, 목표 \(summary.goalCount)개, 구독 \(summary.recurringRuleCount)개를 복원했습니다."
         } catch {
             alertTitle = "백업 복원 실패"
             alertMessage = error.localizedDescription

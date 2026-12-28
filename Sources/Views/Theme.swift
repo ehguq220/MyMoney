@@ -31,6 +31,12 @@ enum AppTheme {
         "arrow.left.arrow.right", "banknote.fill", "plus.circle.fill",
         "arrow.uturn.backward.circle.fill", "star.fill", "questionmark.circle.fill",
     ]
+
+    static let curatedGoalSymbols: [String] = [
+        "target", "shield.fill", "airplane", "house.fill",
+        "car.fill", "laptopcomputer", "gift.fill", "graduationcap.fill",
+        "heart.fill", "banknote.fill", "star.fill", "sparkles",
+    ]
 }
 
 extension Color {
@@ -57,6 +63,11 @@ extension Color {
 enum KRWFormatter {
     static func format(_ amount: Int) -> String {
         "\(amount.formatted(.number.grouping(.automatic)))원"
+    }
+
+    static func won(_ amount: Int) -> String {
+        let sign = amount < 0 ? "-" : ""
+        return "\(sign)₩\(abs(amount).formatted(.number.grouping(.automatic)))"
     }
 
     static func formatSigned(_ amount: Int, type: TransactionType) -> String {

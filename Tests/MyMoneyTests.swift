@@ -700,3 +700,259 @@ final class TossNotificationFastPathParserTests: XCTestCase {
         )
     }
 }
+
+final class BackupV2MigrationTests: XCTestCase {
+    @MainActor
+    func testRestoresLegacyV1BackupJSONWithoutPhase4Arrays() throws {
+        let accountId = UUID()
+        let categoryId = UUID()
+        let txId = UUID()
+
+        let legacyV1JSON = """
+        {
+          "schemaVersion": 1,
+          "exportedAt": "2026-12-28T00:00:00Z",
+          "accounts": [
+            {
+              "id": "\(accountId.uuidString)",
+              "name": "테스트카드",
+              "type": "credit",
+              "isDefaultApplePay": true,
+              "createdAt": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "categories": [
+            {
+              "id": "\(categoryId.uuidString)",
+              "name": "식비",
+              "sfSymbol": "fork.knife",
+              "colorHex": "#F97316",
+              "isIncome": false,
+              "sortOrder": 0
+            }
+          ],
+          "transactions": [
+            {
+              "id": "\(txId.uuidString)",
+              "date": "2026-12-15T12:00:00Z",
+              "amount": 11000,
+              "type": "expense",
+              "merchant": "샘플식당",
+              "memo": null,
+              "source": "manual",
+              "accountId": "\(accountId.uuidString)",
+              "categoryId": "\(categoryId.uuidString)",
+              "isMerged": false,
+              "mergedRawSourcesJSON": null
+            }
+          ],
+          "merchantCategoryCaches": [],
+          "shortcutDebugLogs": []
+        }
+        """
+
+        let container = try AppModelContainer.makeInMemoryContainer()
+        let context = ModelContext(container)
+        let summary = try BackupCodec.restoreBackup(from: Data(legacyV1JSON.utf8), into: context)
+
+        XCTAssertEqual(summary.accountCount, 1)
+        XCTAssertEqual(summary.categoryCount, 1)
+        XCTAssertEqual(summary.transactionCount, 1)
+        XCTAssertEqual(summary.budgetCount, 0)
+        XCTAssertEqual(summary.goalCount, 0)
+        XCTAssertEqual(summary.recurringRuleCount, 0)
+    }
+
+    @MainActor
+    func testV2BackupExportAndRestorePreservesBudgetsGoalsAndRecurringRules() throws {
+        let sourceContainer = try AppModelContainer.makeInMemoryContainer()
+        let sourceContext = ModelContext(sourceContainer)
+        try DefaultDataSeeder.seedIfNeeded(in: sourceContext)
+
+        let account = try XCTUnwrap(sourceContext.fetch(FetchDescriptor<Account>()).first)
+        let category = try XCTUnwrap(sourceContext.fetch(FetchDescriptor<MyMoney.Category>()).first)
+
+        sourceContext.insert(Budget(categoryId: nil, monthlyLimit: 1_500_000))
+        sourceContext.insert(Budget(categoryId: category.id, monthlyLimit: 300_000))
+        sourceContext.insert(Goal(title: "비상금", sfSymbol: "shield.fill", targetAmount: 5_000_000, currentAmount: 1_250_000))
+        sourceContext.insert(
+            RecurringRule(
+                name: "샘플구독",
+                amount: 120_000,
+                cycle: .yearly,
+                billingDay: 15,
+                billingMonth: 6,
+                category: category,
+                account: account,
+                isActive: true
+            )
+        )
+        try sourceContext.save()
+
+        let exportedData = try BackupCodec.exportBackup(from: sourceContext)
+        let decoded = try BackupCodec.decode(exportedData)
+        XCTAssertEqual(decoded.schemaVersion, 2)
+        XCTAssertEqual(decoded.budgets.count, 2)
+        XCTAssertEqual(decoded.goals.count, 1)
+        XCTAssertEqual(decoded.recurringRules.count, 1)
+
+        let targetContainer = try AppModelContainer.makeInMemoryContainer()
+        let targetContext = ModelContext(targetContainer)
+        let summary = try BackupCodec.restoreBackup(from: exportedData, into: targetContext)
+
+        XCTAssertEqual(summary.budgetCount, 2)
+        XCTAssertEqual(summary.goalCount, 1)
+        XCTAssertEqual(summary.recurringRuleCount, 1)
+
+        let restoredRule = try XCTUnwrap(targetContext.fetch(FetchDescriptor<RecurringRule>()).first)
+        XCTAssertEqual(restoredRule.name, "샘플구독")
+        XCTAssertEqual(restoredRule.cycle, .yearly)
+        XCTAssertEqual(restoredRule.monthlyNormalizedAmount, 10_000)
+        XCTAssertEqual(restoredRule.account?.id, account.id)
+        XCTAssertEqual(restoredRule.category?.id, category.id)
+    }
+}
+
+final class InsightsAnalyticsTests: XCTestCase {
+    private var calendar: Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 9 * 3600)!
+        return cal
+    }
+
+    private func makeDate(year: Int, month: Int, day: Int, hour: Int = 12) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
+    }
+
+    func testBudgetPaceCalculationAdjustsForRefundsAndClassifiesWarningVsSafe() {
+        let foodId = UUID()
+        let cafeId = UUID()
+
+        let budgets = [
+            // Overall budget: limit 300,000
+            BudgetInput(id: UUID(), categoryId: nil, title: "전체 예산", sfSymbol: "chart.pie.fill", colorHex: "#8E82E8", monthlyLimit: 300_000),
+            // Food budget: limit 300,000, net spent 120,000 by day 10 of 30 -> projected 360,000 (WARNING)
+            BudgetInput(id: UUID(), categoryId: foodId, title: "식비", sfSymbol: "fork.knife", colorHex: "#F97316", monthlyLimit: 300_000),
+            // Cafe budget: limit 300,000, net spent 60,000 by day 10 of 30 -> projected 180,000 (SAFE, daily 12,000)
+            BudgetInput(id: UUID(), categoryId: cafeId, title: "카페·간식", sfSymbol: "cup.and.saucer.fill", colorHex: "#A16207", monthlyLimit: 300_000),
+        ]
+
+        // April 2026 has 30 days; asOf = April 10 (elapsed = 10, remaining = 20)
+        let txs = [
+            AnalyticsTransaction(date: makeDate(year: 2026, month: 4, day: 2), amount: 150_000, type: .expense, categoryId: foodId, categoryName: "식비"),
+            AnalyticsTransaction(date: makeDate(year: 2026, month: 4, day: 4), amount: 30_000, type: .refund, categoryId: foodId, categoryName: "식비"),
+            AnalyticsTransaction(date: makeDate(year: 2026, month: 4, day: 5), amount: 60_000, type: .expense, categoryId: cafeId, categoryName: "카페·간식"),
+        ]
+
+        let ref = makeDate(year: 2026, month: 4, day: 10)
+        let overview = InsightsAnalytics.evaluateBudgets(
+            budgets: budgets,
+            transactions: txs,
+            targetMonth: ref,
+            asOf: ref,
+            calendar: calendar
+        )
+
+        // Overall: net spent = 180,000 -> projected 540,000 (WARNING)
+        // Food: net spent = 120,000 -> projected 360,000 (WARNING)
+        // Cafe: net spent = 60,000 -> projected 180,000 (SAFE)
+        XCTAssertEqual(overview.warningCount, 2)
+        XCTAssertEqual(overview.safeCount, 1)
+        XCTAssertEqual(overview.headerSummary, "예산 · 주의 2 · 여유 1")
+
+        let foodEval = overview.evaluations.first(where: { $0.categoryId == foodId })
+        XCTAssertEqual(foodEval?.spent, 120_000)
+        XCTAssertEqual(foodEval?.projectedMonthEndSpend, 360_000)
+        XCTAssertEqual(foodEval?.isWarning, true)
+
+        let cafeEval = overview.evaluations.first(where: { $0.categoryId == cafeId })
+        XCTAssertEqual(cafeEval?.spent, 60_000)
+        XCTAssertEqual(cafeEval?.remaining, 240_000)
+        XCTAssertEqual(cafeEval?.projectedMonthEndSpend, 180_000)
+        XCTAssertEqual(cafeEval?.dailyRemainingAllowance, 12_000)
+        XCTAssertEqual(cafeEval?.isWarning, false)
+    }
+
+    func testRefundAdjustedCategoryAccountTrendsAndRecapAggregations() {
+        let foodId = UUID()
+        let shopId = UUID()
+        let cardId = UUID()
+
+        let txs = [
+            // Previous month (Nov 2026)
+            AnalyticsTransaction(date: makeDate(year: 2026, month: 11, day: 10), amount: 40_000, type: .expense, categoryId: foodId, categoryName: "식비", accountId: cardId, accountName: "테스트카드"),
+            // Current month (Dec 2026)
+            AnalyticsTransaction(date: makeDate(year: 2026, month: 12, day: 1), amount: 1_000_000, type: .income, categoryName: "급여", accountId: cardId, accountName: "테스트카드"),
+            AnalyticsTransaction(date: makeDate(year: 2026, month: 12, day: 5), amount: 100_000, type: .expense, categoryId: foodId, categoryName: "식비", accountId: cardId, accountName: "테스트카드"),
+            AnalyticsTransaction(date: makeDate(year: 2026, month: 12, day: 6), amount: 20_000, type: .refund, categoryId: foodId, categoryName: "식비", accountId: cardId, accountName: "테스트카드"),
+            AnalyticsTransaction(date: makeDate(year: 2026, month: 12, day: 8), amount: 120_000, type: .expense, categoryId: shopId, categoryName: "쇼핑", accountId: nil, accountName: nil),
+        ]
+
+        let dec = makeDate(year: 2026, month: 12, day: 20)
+
+        // Category breakdown
+        let categories = InsightsAnalytics.categoryBreakdown(transactions: txs, targetMonth: dec, calendar: calendar)
+        XCTAssertEqual(categories.first?.name, "쇼핑")
+        XCTAssertEqual(categories.first?.netExpense, 120_000)
+        let food = categories.first(where: { $0.categoryId == foodId })
+        XCTAssertEqual(food?.netExpense, 80_000)
+        XCTAssertEqual(food?.deltaFromPreviousMonth, 40_000)
+
+        // Account breakdown (includes "미지정")
+        let accounts = InsightsAnalytics.accountBreakdown(transactions: txs, targetMonth: dec, calendar: calendar)
+        let cardFlow = accounts.first(where: { $0.accountId == cardId })
+        XCTAssertEqual(cardFlow?.income, 1_000_000)
+        XCTAssertEqual(cardFlow?.netExpense, 80_000)
+        XCTAssertEqual(cardFlow?.netFlow, 920_000)
+        let unassigned = accounts.first(where: { $0.accountId == nil })
+        XCTAssertEqual(unassigned?.accountName, "미지정")
+        XCTAssertEqual(unassigned?.netExpense, 120_000)
+
+        // Trends 3M & savings rate
+        let trends = InsightsAnalytics.trendsSummary(transactions: txs, period: .threeMonths, endingIn: dec, calendar: calendar)
+        XCTAssertEqual(trends.points.count, 3)
+        XCTAssertEqual(trends.totalIncome, 1_000_000)
+        XCTAssertEqual(trends.totalNetExpense, 240_000) // Nov 40k + Dec 200k
+        XCTAssertEqual(trends.savingsRatePercentage, 76) // (1_000_000 - 240_000) / 1_000_000 = 0.76
+
+        // Zero income savings rate must be 0
+        let zeroIncomeTrends = InsightsAnalytics.trendsSummary(transactions: [], period: .threeMonths, endingIn: dec, calendar: calendar)
+        XCTAssertEqual(zeroIncomeTrends.savingsRate, 0.0)
+
+        // Monthly recap
+        let recap = InsightsAnalytics.monthlyRecap(transactions: txs, targetMonth: dec, calendar: calendar)
+        XCTAssertEqual(recap.totalIncome, 1_000_000)
+        XCTAssertEqual(recap.netExpense, 200_000)
+        XCTAssertEqual(recap.totalRefund, 20_000)
+        XCTAssertEqual(recap.netSavings, 800_000)
+        XCTAssertEqual(recap.topCategories.count, 2)
+        XCTAssertEqual(recap.transactionCount, 4)
+    }
+
+    func testSubscriptionOverviewNormalizesYearlyRulesAndFiltersUpcoming7Days() {
+        let rules = [
+            RecurringRuleInput(id: UUID(), name: "샘플스트리밍", amount: 15_000, cycle: .monthly, billingDay: 28, billingMonth: nil, categoryName: "문화·여가", categorySymbol: "tv", categoryColorHex: "#8B5CF6", accountName: "테스트카드", isActive: true),
+            RecurringRuleInput(id: UUID(), name: "샘플연간구독", amount: 120_000, cycle: .yearly, billingDay: 3, billingMonth: 3, categoryName: "쇼핑", categorySymbol: "bag", categoryColorHex: "#EC4899", accountName: nil, isActive: true),
+            RecurringRuleInput(id: UUID(), name: "비활성구독", amount: 30_000, cycle: .monthly, billingDay: 27, billingMonth: nil, categoryName: nil, categorySymbol: "repeat", categoryColorHex: "#8E82E8", accountName: nil, isActive: false),
+        ]
+
+        // Reference date: Feb 25, 2026 (2026 is not leap year -> Feb has 28 days)
+        // - 샘플스트리밍 (day 28): Feb 28 = 3 days away -> INCLUDED
+        // - 샘플연간구독 (Mar 3): Mar 3 = 6 days away -> INCLUDED
+        // - 비활성구독: inactive -> EXCLUDED
+        let overview = InsightsAnalytics.subscriptionOverview(
+            rules: rules,
+            asOf: makeDate(year: 2026, month: 2, day: 25),
+            horizonDays: 7,
+            calendar: calendar
+        )
+
+        XCTAssertEqual(overview.activeRules.count, 2)
+        XCTAssertEqual(overview.monthlyNormalizedTotal, 25_000) // 15,000 + (120,000 / 12)
+        XCTAssertEqual(overview.upcomingWithin7Days.count, 2)
+        XCTAssertEqual(overview.upcomingWithin7Days[0].name, "샘플스트리밍")
+        XCTAssertEqual(overview.upcomingWithin7Days[0].daysUntilBilling, 3)
+        XCTAssertEqual(overview.upcomingWithin7Days[1].name, "샘플연간구독")
+        XCTAssertEqual(overview.upcomingWithin7Days[1].daysUntilBilling, 6)
+    }
+}

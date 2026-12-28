@@ -8,6 +8,9 @@ enum AppModelContainer {
         Transaction.self,
         MerchantCategoryCache.self,
         ShortcutDebugLog.self,
+        Budget.self,
+        Goal.self,
+        RecurringRule.self,
     ])
 
     static let shared: ModelContainer = {
