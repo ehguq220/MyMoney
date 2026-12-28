@@ -10,7 +10,7 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
     TARGETED_DEVICE_FAMILY: "1"
-    MARKETING_VERSION: "0.2.0"
+    MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
     GENERATE_INFOPLIST_FILE: YES
     CODE_SIGN_STYLE: Manual
@@ -35,15 +35,34 @@ targets:
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIRequiresFullScreen: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_UIUserInterfaceStyle: Dark
+
+  MyMoneyTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: MyMoney
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.mymoney.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/MyMoney.app/MyMoney"
+        BUNDLE_LOADER: "$(TEST_HOST)"
 
 schemes:
   MyMoney:
     build:
       targets:
         MyMoney: all
+        MyMoneyTests: [test]
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - MyMoneyTests
     archive:
       config: Release
