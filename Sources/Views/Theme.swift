@@ -14,6 +14,7 @@ enum AppTheme {
     static let warningAccent = Color(red: 0.96, green: 0.68, blue: 0.24)
     static let dangerAccent = Color(red: 0.97, green: 0.44, blue: 0.44)
     static let transferAccent = Color(red: 0.58, green: 0.64, blue: 0.72)
+    static let toggleLavender = Color(red: 0.56, green: 0.51, blue: 0.91) // #8E82E8
 
     static let curatedCategoryColors: [String] = [
         "#F97316", "#A16207", "#3B82F6", "#EC4899",

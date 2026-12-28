@@ -289,7 +289,7 @@ struct TransactionEditorSheet: View {
                     }
                 }
                 .pickerStyle(.menu)
-                .tint(.purple)
+                .tint(.white)
             }
 
             Divider().overlay(AppTheme.border)
@@ -301,7 +301,7 @@ struct TransactionEditorSheet: View {
             )
             .font(.subheadline)
             .foregroundStyle(AppTheme.secondaryText)
-            .tint(.purple)
+            .tint(AppTheme.toggleLavender)
 
             Divider().overlay(AppTheme.border)
 
