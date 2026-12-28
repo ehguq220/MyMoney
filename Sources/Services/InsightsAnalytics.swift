@@ -22,7 +22,7 @@ struct AnalyticsTransaction: Sendable, Equatable {
         type: TransactionType,
         merchant: String = "",
         categoryId: UUID? = nil,
-        categoryName: String = DefaultDataSeeder.uncategorizedName,
+        categoryName: String = "미분류",
         categorySymbol: String = "questionmark.circle.fill",
         categoryColorHex: String = "#9CA3AF",
         accountId: UUID? = nil,

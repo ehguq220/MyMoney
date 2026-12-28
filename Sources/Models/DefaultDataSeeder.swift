@@ -3,7 +3,7 @@ import SwiftData
 
 @MainActor
 enum DefaultDataSeeder {
-    static let uncategorizedName = "미분류"
+    nonisolated static let uncategorizedName = "미분류"
 
     struct CategorySeed: Sendable {
         let name: String
