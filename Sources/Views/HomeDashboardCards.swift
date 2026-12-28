@@ -197,35 +197,54 @@ struct HomeSubscriptionsCard: View {
             if overview.activeRules.isEmpty {
                 compactEmptyRow(icon: "repeat", text: "더보기 > 반복(구독) 관리에서 고정지출을 등록해 보세요")
             } else {
-                VStack(spacing: 10) {
-                    ForEach(overview.activeRules, id: \.id) { rule in
-                        HStack(spacing: 10) {
-                            Image(systemName: rule.categorySymbol)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(Color(hex: rule.categoryColorHex))
-                                .frame(width: 28, height: 28)
-                                .background(Circle().fill(Color(hex: rule.categoryColorHex).opacity(0.16)))
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(rule.name)
+                VStack(spacing: 12) {
+                    ForEach(overview.ruleStatuses) { status in
+                        let rule = status.rule
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 10) {
+                                Image(systemName: rule.categorySymbol)
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(AppTheme.primaryText)
-                                    .lineLimit(1)
-                                Text(billingScheduleText(for: rule))
-                                    .font(.caption2)
-                                    .foregroundStyle(AppTheme.secondaryText)
-                            }
+                                    .foregroundStyle(Color(hex: rule.categoryColorHex))
+                                    .frame(width: 28, height: 28)
+                                    .background(Circle().fill(Color(hex: rule.categoryColorHex).opacity(0.16)))
 
-                            Spacer()
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(rule.name)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(AppTheme.primaryText)
+                                        .lineLimit(1)
+                                    Text(billingScheduleText(for: rule))
+                                        .font(.caption2)
+                                        .foregroundStyle(AppTheme.secondaryText)
+                                }
 
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(KRWFormatter.won(rule.amount))
-                                    .font(.caption.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(AppTheme.primaryText)
-                                if rule.cycle == .yearly {
-                                    Text("월 \(KRWFormatter.won(rule.monthlyNormalizedAmount))")
-                                        .font(.system(size: 10).monospacedDigit())
-                                        .foregroundStyle(AppTheme.tertiaryText)
+                                Spacer()
+
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    if status.hasActualPayment, let actual = status.actualSpentThisMonth {
+                                        Text("실결제 \(KRWFormatter.won(actual))")
+                                            .font(.caption.weight(.semibold).monospacedDigit())
+                                            .foregroundStyle(status.hasSurcharge ? AppTheme.warningAccent : AppTheme.incomeAccent)
+                                        if let variance = status.variance, variance != 0 {
+                                            let sign = variance > 0 ? "+" : "-"
+                                            Text("예정 \(KRWFormatter.won(rule.amount)) (\(sign)\(KRWFormatter.won(abs(variance))))")
+                                                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                                .foregroundStyle(variance > 0 ? AppTheme.dangerAccent : AppTheme.incomeAccent)
+                                        } else {
+                                            Text("이번 달 결제됨")
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundStyle(AppTheme.incomeAccent)
+                                        }
+                                    } else {
+                                        Text(KRWFormatter.won(rule.amount))
+                                            .font(.caption.weight(.semibold).monospacedDigit())
+                                            .foregroundStyle(AppTheme.primaryText)
+                                        if rule.cycle == .yearly {
+                                            Text("월 \(KRWFormatter.won(rule.monthlyNormalizedAmount))")
+                                                .font(.system(size: 10).monospacedDigit())
+                                                .foregroundStyle(AppTheme.tertiaryText)
+                                        }
+                                    }
                                 }
                             }
                         }

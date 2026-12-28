@@ -4,10 +4,21 @@ import SwiftUI
 struct RecurringManagementView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \RecurringRule.name) private var rules: [RecurringRule]
+    @Query(sort: \Transaction.date, order: .reverse) private var transactions: [Transaction]
 
     @State private var isShowingAddSheet = false
     @State private var editingRule: RecurringRule?
     @State private var ruleToDelete: RecurringRule?
+
+    private var statusByRuleId: [UUID: SubscriptionRuleStatus] {
+        let overview = InsightsAnalytics.subscriptionOverview(
+            rules: InsightsAnalytics.recurringRuleInputs(rules),
+            transactions: InsightsAnalytics.snapshot(transactions),
+            targetMonth: .now,
+            asOf: .now
+        )
+        return Dictionary(uniqueKeysWithValues: overview.ruleStatuses.map { ($0.id, $0) })
+    }
 
     private var monthlyNormalizedTotal: Int {
         rules.filter(\.isActive).reduce(0) { $0 + $1.monthlyNormalizedAmount }
@@ -131,13 +142,32 @@ struct RecurringManagementView: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 2) {
-                Text(KRWFormatter.won(rule.amount))
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(rule.isActive ? AppTheme.primaryText : AppTheme.tertiaryText)
-                if rule.cycle == .yearly {
-                    Text("월 \(KRWFormatter.won(rule.monthlyNormalizedAmount))")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(AppTheme.tertiaryText)
+                if let status = statusByRuleId[rule.id],
+                   status.hasActualPayment,
+                   let actual = status.actualSpentThisMonth
+                {
+                    Text("실결제 \(KRWFormatter.won(actual))")
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(status.hasSurcharge ? AppTheme.warningAccent : AppTheme.incomeAccent)
+                    if let variance = status.variance, variance != 0 {
+                        let sign = variance > 0 ? "+" : "-"
+                        Text("예정 \(KRWFormatter.won(rule.amount)) (\(sign)\(KRWFormatter.won(abs(variance))))")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(variance > 0 ? AppTheme.dangerAccent : AppTheme.incomeAccent)
+                    } else {
+                        Text("이번 달 결제됨")
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.incomeAccent)
+                    }
+                } else {
+                    Text(KRWFormatter.won(rule.amount))
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(rule.isActive ? AppTheme.primaryText : AppTheme.tertiaryText)
+                    if rule.cycle == .yearly {
+                        Text("월 \(KRWFormatter.won(rule.monthlyNormalizedAmount))")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(AppTheme.tertiaryText)
+                    }
                 }
             }
 

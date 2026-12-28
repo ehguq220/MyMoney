@@ -152,8 +152,31 @@ struct UpcomingBillingItem: Sendable, Equatable, Identifiable {
     }
 }
 
+struct SubscriptionRuleStatus: Sendable, Equatable, Identifiable {
+    let rule: RecurringRuleInput
+    let actualSpentThisMonth: Int?
+    let matchedTransactionCount: Int
+
+    var id: UUID { rule.id }
+
+    var hasActualPayment: Bool {
+        matchedTransactionCount > 0 && (actualSpentThisMonth ?? 0) > 0
+    }
+
+    /// Difference between actual billed amount this month and the configured recurring amount.
+    var variance: Int? {
+        guard hasActualPayment, let actual = actualSpentThisMonth else { return nil }
+        return actual - rule.amount
+    }
+
+    var hasSurcharge: Bool {
+        (variance ?? 0) > 0
+    }
+}
+
 struct SubscriptionOverview: Sendable, Equatable {
     let activeRules: [RecurringRuleInput]
+    let ruleStatuses: [SubscriptionRuleStatus]
     let monthlyNormalizedTotal: Int
     let upcomingWithin7Days: [UpcomingBillingItem]
 }
@@ -456,6 +479,8 @@ enum InsightsAnalytics {
 
     static func subscriptionOverview(
         rules: [RecurringRuleInput],
+        transactions: [AnalyticsTransaction] = [],
+        targetMonth: Date? = nil,
         asOf referenceDate: Date = .now,
         horizonDays: Int = 7,
         calendar: Calendar = .current
@@ -463,6 +488,27 @@ enum InsightsAnalytics {
         let active = rules.filter(\.isActive)
         let normalizedTotal = active.reduce(0) { $0 + $1.monthlyNormalizedAmount }
         let startOfToday = calendar.startOfDay(for: referenceDate)
+
+        let monthBoundsValue = monthBounds(for: targetMonth ?? referenceDate, calendar: calendar)
+        let monthExpenseOrRefundTxs = transactions.filter {
+            ($0.type == .expense || $0.type == .refund) &&
+            $0.date >= monthBoundsValue.start &&
+            $0.date < monthBoundsValue.end
+        }
+
+        let sortedActive = active.sorted { $0.monthlyNormalizedAmount > $1.monthlyNormalizedAmount }
+        let ruleStatuses: [SubscriptionRuleStatus] = sortedActive.map { rule in
+            let matched = monthExpenseOrRefundTxs.filter { matchesSubscription(transaction: $0, rule: rule) }
+            guard !matched.isEmpty else {
+                return SubscriptionRuleStatus(rule: rule, actualSpentThisMonth: nil, matchedTransactionCount: 0)
+            }
+            let netActual = netExpense(of: matched)
+            return SubscriptionRuleStatus(
+                rule: rule,
+                actualSpentThisMonth: netActual > 0 ? netActual : nil,
+                matchedTransactionCount: matched.count
+            )
+        }
 
         var upcoming: [UpcomingBillingItem] = []
         for rule in active {
@@ -495,10 +541,27 @@ enum InsightsAnalytics {
         }
 
         return SubscriptionOverview(
-            activeRules: active.sorted { $0.monthlyNormalizedAmount > $1.monthlyNormalizedAmount },
+            activeRules: sortedActive,
+            ruleStatuses: ruleStatuses,
             monthlyNormalizedTotal: normalizedTotal,
             upcomingWithin7Days: upcoming
         )
+    }
+
+    private static func matchesSubscription(transaction: AnalyticsTransaction, rule: RecurringRuleInput) -> Bool {
+        let normalizedRule = compactMatchKey(rule.name)
+        let normalizedMerchant = compactMatchKey(transaction.merchant)
+        guard normalizedRule.count >= 2, normalizedMerchant.count >= 2 else { return false }
+        return normalizedMerchant.contains(normalizedRule) || normalizedRule.contains(normalizedMerchant)
+    }
+
+    private static func compactMatchKey(_ raw: String) -> String {
+        raw
+            .replacingOccurrences(of: "(주)", with: "")
+            .replacingOccurrences(of: "㈜", with: "")
+            .replacingOccurrences(of: "주식회사", with: "")
+            .lowercased()
+            .filter { $0.isLetter || $0.isNumber }
     }
 
     static func nextBillingDate(

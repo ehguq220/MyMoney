@@ -46,6 +46,8 @@ struct HomeView: View {
     private var subscriptionOverview: SubscriptionOverview {
         InsightsAnalytics.subscriptionOverview(
             rules: InsightsAnalytics.recurringRuleInputs(recurringRules),
+            transactions: analyticsTransactions,
+            targetMonth: displayedMonth,
             asOf: .now,
             horizonDays: 7,
             calendar: calendar

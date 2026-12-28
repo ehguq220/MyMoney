@@ -955,4 +955,50 @@ final class InsightsAnalyticsTests: XCTestCase {
         XCTAssertEqual(overview.upcomingWithin7Days[1].name, "샘플연간구독")
         XCTAssertEqual(overview.upcomingWithin7Days[1].daysUntilBilling, 6)
     }
+
+    func testSubscriptionOverviewMatchesActualMonthlyPaymentAndComputesSurchargeVariance() {
+        let telecomId = UUID()
+        let streamingId = UUID()
+        let cloudId = UUID()
+
+        let rules = [
+            RecurringRuleInput(id: telecomId, name: "샘플통신", amount: 15_000, cycle: .monthly, billingDay: 10, billingMonth: nil, categoryName: "주거·통신", categorySymbol: "wifi", categoryColorHex: "#06B6D4", accountName: "테스트카드", isActive: true),
+            RecurringRuleInput(id: streamingId, name: "샘플스트리밍", amount: 12_000, cycle: .monthly, billingDay: 15, billingMonth: nil, categoryName: "문화·여가", categorySymbol: "tv", categoryColorHex: "#8B5CF6", accountName: nil, isActive: true),
+            RecurringRuleInput(id: cloudId, name: "샘플클라우드", amount: 5_000, cycle: .monthly, billingDay: 25, billingMonth: nil, categoryName: "쇼핑", categorySymbol: "icloud", categoryColorHex: "#3B82F6", accountName: nil, isActive: true),
+        ]
+
+        let txs = [
+            // Telecom billed with 3,500 surcharge (18,500 vs 15,000)
+            AnalyticsTransaction(date: makeDate(year: 2026, month: 12, day: 10), amount: 18_500, type: .expense, merchant: "샘플통신 자동이체"),
+            // Streaming billed 15,000 then partially refunded 3,000 -> net 12,000 (variance 0)
+            AnalyticsTransaction(date: makeDate(year: 2026, month: 12, day: 15), amount: 15_000, type: .expense, merchant: "샘플스트리밍"),
+            AnalyticsTransaction(date: makeDate(year: 2026, month: 12, day: 16), amount: 3_000, type: .refund, merchant: "샘플스트리밍"),
+        ]
+
+        let dec = makeDate(year: 2026, month: 12, day: 20)
+        let overview = InsightsAnalytics.subscriptionOverview(
+            rules: rules,
+            transactions: txs,
+            targetMonth: dec,
+            asOf: dec,
+            calendar: calendar
+        )
+
+        let telecomStatus = overview.ruleStatuses.first(where: { $0.id == telecomId })
+        XCTAssertEqual(telecomStatus?.hasActualPayment, true)
+        XCTAssertEqual(telecomStatus?.actualSpentThisMonth, 18_500)
+        XCTAssertEqual(telecomStatus?.variance, 3_500)
+        XCTAssertEqual(telecomStatus?.hasSurcharge, true)
+
+        let streamingStatus = overview.ruleStatuses.first(where: { $0.id == streamingId })
+        XCTAssertEqual(streamingStatus?.hasActualPayment, true)
+        XCTAssertEqual(streamingStatus?.actualSpentThisMonth, 12_000)
+        XCTAssertEqual(streamingStatus?.variance, 0)
+        XCTAssertEqual(streamingStatus?.hasSurcharge, false)
+
+        let cloudStatus = overview.ruleStatuses.first(where: { $0.id == cloudId })
+        XCTAssertEqual(cloudStatus?.hasActualPayment, false)
+        XCTAssertNil(cloudStatus?.actualSpentThisMonth)
+        XCTAssertNil(cloudStatus?.variance)
+    }
 }
