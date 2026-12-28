@@ -1,0 +1,12 @@
+# Generated Xcode project & build outputs
+*.xcodeproj
+*.xcworkspace
+build/
+DerivedData/
+*.ipa
+*.xcarchive
+
+# macOS / IDE metadata
+.DS_Store
+xcuserdata/
+*.xcuserstate

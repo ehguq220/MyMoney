@@ -1,0 +1,100 @@
+name: Build Unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-unsigned-ipa:
+    name: Build Unsigned IPA
+    runs-on: xcode-27
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect Xcode & SDK versions
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Determine version metadata
+        id: version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == v* ]]; then
+            MARKETING_VERSION="${GITHUB_REF_NAME#v}"
+          else
+            MARKETING_VERSION="0.1.0"
+          fi
+          BUILD_NUMBER="${GITHUB_RUN_NUMBER}"
+          echo "marketing_version=${MARKETING_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Archive unsigned iOS app
+        run: |
+          xcodebuild archive \
+            -project MyMoney.xcodeproj \
+            -scheme MyMoney \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath build/MyMoney.xcarchive \
+            MARKETING_VERSION="${{ steps.version.outputs.marketing_version }}" \
+            CURRENT_PROJECT_VERSION="${{ steps.version.outputs.build_number }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="build/MyMoney.xcarchive/Products/Applications/MyMoney.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Expected app bundle not found at $APP_PATH"
+            exit 1
+          fi
+
+          rm -rf build/Payload MyMoney-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/MyMoney.app
+
+          # Ensure no residual code signatures or provisioning profiles remain
+          rm -rf build/Payload/MyMoney.app/_CodeSignature
+          rm -f build/Payload/MyMoney.app/embedded.mobileprovision
+
+          (cd build && zip -r -y ../MyMoney-unsigned.ipa Payload)
+          ls -lh MyMoney-unsigned.ipa
+
+      - name: Upload Unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyMoney-unsigned-ipa
+          path: MyMoney-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on tag push
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" MyMoney-unsigned.ipa --clobber
+          else
+            gh release create "$TAG" MyMoney-unsigned.ipa \
+              --title "MyMoney $TAG" \
+              --generate-notes
+          fi
