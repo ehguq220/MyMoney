@@ -193,7 +193,7 @@ private struct AccountEditorSheet: View {
                     Toggle("기본 Apple Pay 결제수단으로 사용", isOn: $isDefaultApplePay)
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.primaryText)
-                        .tint(.white)
+                        .tint(.purple)
                         .padding(.top, 4)
 
                     Spacer()

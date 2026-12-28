@@ -529,4 +529,174 @@ final class TransactionPipelineServiceTests: XCTestCase {
         let logCount = try context.fetchCount(FetchDescriptor<ShortcutDebugLog>())
         XCTAssertEqual(logCount, ShortcutLogStore.maxLogCount)
     }
+
+    @MainActor
+    func testTossPatternAFastPathSkipsFullAIAndUsesCacheThenClassifier() async throws {
+        let container = try AppModelContainer.makeInMemoryContainer()
+        let context = ModelContext(container)
+        try DefaultDataSeeder.seedIfNeeded(in: context)
+
+        let linkedCard = Account(name: "테스트카드", type: .credit, isDefaultApplePay: false)
+        context.insert(linkedCard)
+        try context.save()
+
+        let mockAI = MockAIParser()
+        mockAI.classifyResult = .success("쇼핑")
+
+        // First call: Pattern A matches, skips parseNotification, calls classifyCategory once and caches
+        let first = await TransactionPipelineService.processNotification(
+            title: "12,500원 결제",
+            subtitle: nil,
+            body: "테스트카드 | 샘플상점(일시불)",
+            accountName: nil,
+            receivedAt: Date(timeIntervalSince1970: 1_798_300_000),
+            in: context,
+            aiParser: mockAI
+        )
+        XCTAssertEqual(first, .saved(merchant: "샘플상점", amount: 12_500, type: .expense))
+        XCTAssertEqual(mockAI.parseCallCount, 0)
+        XCTAssertEqual(mockAI.classifyCallCount, 1)
+
+        let savedFirst = try XCTUnwrap(
+            context.fetch(FetchDescriptor<Transaction>()).first(where: { $0.merchant == "샘플상점" })
+        )
+        XCTAssertEqual(savedFirst.account?.id, linkedCard.id)
+        XCTAssertEqual(savedFirst.category?.name, "쇼핑")
+
+        // Second call: same merchant hits MerchantCategoryCache (zero AI calls)
+        let second = await TransactionPipelineService.processNotification(
+            title: "24,000원 결제",
+            subtitle: nil,
+            body: "테스트카드 | 샘플상점(3개월)",
+            accountName: nil,
+            receivedAt: Date(timeIntervalSince1970: 1_798_301_000),
+            in: context,
+            aiParser: mockAI
+        )
+        XCTAssertEqual(second, .saved(merchant: "샘플상점", amount: 24_000, type: .expense))
+        XCTAssertEqual(mockAI.parseCallCount, 0)
+        XCTAssertEqual(mockAI.classifyCallCount, 1)
+    }
+
+    @MainActor
+    func testTossPatternBDisambiguatesCashbackAndBalanceAndLeavesUnmatchedAccountNil() async throws {
+        let container = try AppModelContainer.makeInMemoryContainer()
+        let context = ModelContext(container)
+        try DefaultDataSeeder.seedIfNeeded(in: context)
+
+        let mockAI = MockAIParser()
+        mockAI.classifyResult = .success("카페·간식")
+
+        // Cashback (150) + actual payment (8,500) + remaining balance (142,000) + unmatched card name
+        let result = await TransactionPipelineService.processNotification(
+            title: "150캐시백 받았어요",
+            subtitle: nil,
+            body: "8,500원결제 | 샘플카페 잔액 142,000원 (미등록체크카드)",
+            accountName: nil,
+            receivedAt: Date(timeIntervalSince1970: 1_798_310_000),
+            in: context,
+            aiParser: mockAI
+        )
+        XCTAssertEqual(result, .saved(merchant: "샘플카페", amount: 8_500, type: .expense))
+        XCTAssertEqual(mockAI.parseCallCount, 0)
+        XCTAssertEqual(mockAI.classifyCallCount, 1)
+
+        let saved = try XCTUnwrap(
+            context.fetch(FetchDescriptor<Transaction>()).first(where: { $0.merchant == "샘플카페" })
+        )
+        XCTAssertEqual(saved.amount, 8_500, "Must strictly record payment amount, never cashback or balance")
+        XCTAssertNil(saved.account, "Unmatched accountHint must remain nil, never default Apple Pay card")
+        XCTAssertEqual(saved.category?.name, "카페·간식")
+        XCTAssertTrue(saved.memo?.contains("150캐시백") == true, "Cashback text in title must be appended to memo")
+    }
+}
+
+final class TossNotificationFastPathParserTests: XCTestCase {
+    func testPatternAExtractsCardMerchantAndStripsInstallmentInfo() {
+        let oneTime = TossNotificationFastPathParser.parse(
+            title: "12,500원 결제",
+            subtitle: nil,
+            body: "테스트카드 | 샘플상점(일시불)"
+        )
+        XCTAssertEqual(
+            oneTime,
+            TossFastPathResult(
+                pattern: .patternA,
+                amount: 12_500,
+                type: .expense,
+                merchant: "샘플상점",
+                accountHint: "테스트카드",
+                cashbackNote: nil
+            )
+        )
+
+        let installment = TossNotificationFastPathParser.parse(
+            title: "90,000원결제",
+            subtitle: nil,
+            body: "테스트카드 | 샘플전자(3개월)"
+        )
+        XCTAssertEqual(installment?.amount, 90_000)
+        XCTAssertEqual(installment?.merchant, "샘플전자")
+        XCTAssertEqual(installment?.accountHint, "테스트카드")
+
+        let refund = TossNotificationFastPathParser.parse(
+            title: "12,500원 취소",
+            subtitle: nil,
+            body: "테스트카드 | 샘플상점(일시불)"
+        )
+        XCTAssertEqual(refund?.amount, 12_500)
+        XCTAssertEqual(refund?.type, .refund)
+        XCTAssertEqual(refund?.merchant, "샘플상점")
+    }
+
+    func testPatternBExtractsStrictPaymentAmountIgnoresCashbackBalanceAndInstallmentParens() {
+        let withCardName = TossNotificationFastPathParser.parse(
+            title: "200원 캐시백",
+            subtitle: nil,
+            body: "14,900원 결제 | 샘플마트 잔액 310,000원 (테스트체크카드)"
+        )
+        XCTAssertEqual(
+            withCardName,
+            TossFastPathResult(
+                pattern: .patternB,
+                amount: 14_900,
+                type: .expense,
+                merchant: "샘플마트",
+                accountHint: "테스트체크카드",
+                cashbackNote: "200원 캐시백"
+            )
+        )
+
+        let withInstallmentParen = TossNotificationFastPathParser.parse(
+            title: "50캐시백",
+            subtitle: nil,
+            body: "6,000원결제 | 샘플베이커리 잔액 85,000원 (일시불)"
+        )
+        XCTAssertEqual(withInstallmentParen?.amount, 6_000)
+        XCTAssertEqual(withInstallmentParen?.merchant, "샘플베이커리")
+        XCTAssertNil(withInstallmentParen?.accountHint, "Installment keywords in parentheses must be ignored")
+        XCTAssertEqual(withInstallmentParen?.cashbackNote, "50캐시백")
+
+        let refundPatternB = TossNotificationFastPathParser.parse(
+            title: "",
+            subtitle: nil,
+            body: "6,000원 취소 | 샘플베이커리 잔액 91,000원 (테스트체크카드)"
+        )
+        XCTAssertEqual(refundPatternB?.type, .refund)
+        XCTAssertEqual(refundPatternB?.amount, 6_000)
+    }
+
+    func testNonPaymentNoiseReturnsNilFromFastPathAndIsRejectedByNoiseFilter() {
+        let promoTitle = "[광고] 500캐시백 혜택 이벤트"
+        let promoBody = "테스트이벤트 | 지금 참여하면 잔액 10,000원 적립 혜택"
+
+        XCTAssertNil(
+            TossNotificationFastPathParser.parse(title: promoTitle, subtitle: nil, body: promoBody),
+            "Cashback/balance noise without `원 결제` or `원 취소` must not match fast-path"
+        )
+        XCTAssertFalse(
+            NotificationNoiseFilter.evaluate(title: promoTitle, subtitle: nil, body: promoBody).isAccepted,
+            "Ad/event cashback noise without payment verb must be filtered"
+        )
+    }
 }

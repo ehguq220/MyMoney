@@ -198,7 +198,7 @@ enum TransactionPipelineService {
             return .filtered(reason: reason)
         }
 
-        // Stage 2: Apple Foundation Models @Generable structured parsing
+        // Stage 2: Load categories & accounts for fast-path or AI fallback
         let categories: [Category]
         let accounts: [Account]
         do {
@@ -217,6 +217,74 @@ enum TransactionPipelineService {
             )
         }
 
+        // Stage 2A: Deterministic Toss Regex Fast-Path (skips LLM amount/merchant parsing)
+        if let fastMatch = TossNotificationFastPathParser.parse(
+            title: title,
+            subtitle: subtitle,
+            body: body
+        ) {
+            do {
+                let resolvedCategory = try await resolveCategoryUsingCacheThenAI(
+                    merchant: fastMatch.merchant,
+                    transactionType: fastMatch.type,
+                    categories: categories,
+                    in: context,
+                    aiParser: aiParser
+                )
+
+                let matchedAccount = matchAccount(
+                    explicitName: accountName,
+                    accountHint: fastMatch.accountHint,
+                    accounts: accounts
+                )
+
+                let memo = buildFastPathMemo(body: body, cashbackNote: fastMatch.cashbackNote)
+
+                let candidate = IncomingTransactionCandidate(
+                    date: receivedAt,
+                    amount: fastMatch.amount,
+                    type: fastMatch.type,
+                    merchant: fastMatch.merchant,
+                    memo: memo,
+                    source: .notification,
+                    account: matchedAccount,
+                    category: resolvedCategory,
+                    rawInput: rawInput
+                )
+
+                let outcome = try DeduplicationEngine.saveOrMerge(candidate: candidate, in: context)
+                switch outcome {
+                case .saved(let tx):
+                    try ShortcutLogStore.append(
+                        source: .notification,
+                        rawInput: rawInput,
+                        status: .saved,
+                        reason: "토스 정규식(\(fastMatch.pattern.rawValue)) 저장 완료 (\(tx.type.displayName), 카테고리: \(tx.category?.name ?? DefaultDataSeeder.uncategorizedName))",
+                        in: context
+                    )
+                    return .saved(merchant: tx.merchant, amount: tx.amount, type: tx.type)
+
+                case .merged(let tx):
+                    try ShortcutLogStore.append(
+                        source: .notification,
+                        rawInput: rawInput,
+                        status: .merged,
+                        reason: "기존 Apple Pay 거래와 120초 이내 교차 병합 완료 (토스 \(fastMatch.pattern.rawValue))",
+                        in: context
+                    )
+                    return .merged(merchant: tx.merchant, amount: tx.amount, type: tx.type)
+                }
+            } catch {
+                return logAndReturnFailure(
+                    source: .notification,
+                    rawInput: rawInput,
+                    reason: "토스 정규식 거래 저장 오류: \(error.localizedDescription)",
+                    in: context
+                )
+            }
+        }
+
+        // Stage 2B: Fallback to Apple Foundation Models @Generable structured parsing
         let parsed: ParsedNotification
         do {
             parsed = try await aiParser.parseNotification(
@@ -355,6 +423,53 @@ enum TransactionPipelineService {
         }
 
         return try DefaultDataSeeder.ensureUncategorizedCategory(in: context)
+    }
+
+    private static func resolveCategoryUsingCacheThenAI(
+        merchant: String,
+        transactionType: TransactionType,
+        categories: [Category],
+        in context: ModelContext,
+        aiParser: any AIParserProtocol
+    ) async throws -> Category {
+        // 1. Check MerchantCategoryCache first (zero AI latency).
+        if let cached = try lookupCachedCategory(for: merchant, in: context) {
+            return cached
+        }
+
+        // 2. Unseen merchant: lightweight Foundation Models classification with graceful fallback to "미분류".
+        let wantsIncome = (transactionType == .income)
+        let candidateCategories = categories.filter { $0.isIncome == wantsIncome }
+        let searchPool = candidateCategories.isEmpty ? categories : candidateCategories
+        let candidateNames = searchPool.map(\.name)
+
+        if let predictedName = try? await aiParser.classifyCategory(
+            merchant: merchant,
+            categoryNames: candidateNames
+        ),
+           let matched = matchCategory(named: predictedName, in: searchPool)
+        {
+            if matched.name != DefaultDataSeeder.uncategorizedName, transactionType == .expense {
+                try upsertCategoryCache(merchant: merchant, categoryId: matched.id, in: context)
+            }
+            return matched
+        }
+
+        return try DefaultDataSeeder.ensureUncategorizedCategory(in: context)
+    }
+
+    private static func buildFastPathMemo(body: String, cashbackNote: String?) -> String? {
+        let bodySnippet = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedCashback = cashbackNote?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var parts: [String] = []
+        if let trimmedCashback, !trimmedCashback.isEmpty {
+            parts.append(trimmedCashback)
+        }
+        if !bodySnippet.isEmpty {
+            parts.append(String(bodySnippet.prefix(120)))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private static func resolveCategoryForNotification(

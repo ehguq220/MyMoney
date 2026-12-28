@@ -98,7 +98,13 @@ struct AppleFoundationModelParser: AIParserProtocol, Sendable {
 
         let categoriesList = categoryNames.isEmpty ? "미분류" : categoryNames.joined(separator: ", ")
         let accountsList = accountNames.isEmpty ? "(없음)" : accountNames.joined(separator: ", ")
-        let subtitleLine = subtitle.flatMap { $0.isEmpty ? nil : $0 } ?? "(없음)"
+        let trimmedSubtitle = subtitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        var notificationLines = ["제목: \(title)"]
+        if !trimmedSubtitle.isEmpty {
+            notificationLines.append("부제목: \(trimmedSubtitle)")
+        }
+        notificationLines.append("내용: \(body)")
 
         let prompt = """
         [사용자 카테고리 목록]
@@ -108,9 +114,7 @@ struct AppleFoundationModelParser: AIParserProtocol, Sendable {
         \(accountsList)
 
         [알림 정보]
-        제목: \(title)
-        부제목: \(subtitleLine)
-        내용: \(body)
+        \(notificationLines.joined(separator: "\n"))
         """
 
         let session = LanguageModelSession(instructions: instructions)
