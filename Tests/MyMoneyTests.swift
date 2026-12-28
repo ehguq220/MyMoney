@@ -496,12 +496,12 @@ final class TransactionPipelineServiceTests: XCTestCase {
         // Stage 2 refund notification
         mockAI.parseResult = .success(
             ParsedNotification(
-                isValidTransaction: true,
-                type: .refund,
-                amount: 12_500,
                 merchant: "샘플온라인몰",
+                amount: 12_500,
+                type: .refund,
                 categoryName: "쇼핑",
-                accountHint: nil
+                accountHint: nil,
+                isValidTransaction: true
             )
         )
         let refundResult = await TransactionPipelineService.processNotification(

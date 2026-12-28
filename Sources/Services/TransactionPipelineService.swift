@@ -236,7 +236,7 @@ enum TransactionPipelineService {
         }
 
         guard parsed.isValidTransaction, parsed.amount > 0 else {
-            let reason = "2단계 AI 판별 결과 비거래 알림"
+            let reason = "2단계 AI 판별 결과 비거래 알림 (isValid=\(parsed.isValidTransaction), type=\(parsed.type.rawValue), amount=\(parsed.amount), merchant=\(parsed.merchant))"
             _ = try? ShortcutLogStore.append(
                 source: .notification,
                 rawInput: rawInput,
