@@ -4,11 +4,23 @@ import SwiftUI
 struct CalendarInsightView: View {
     @Query(sort: \Transaction.date, order: .reverse) private var transactions: [Transaction]
 
-    @State private var displayedMonth: Date = .now
-    @State private var selectedDate: Date = Calendar.current.startOfDay(for: .now)
+    @State private var displayedMonth: Date
+    @State private var selectedDate: Date
     @State private var editingTransaction: Transaction?
 
     private let calendar = Calendar.current
+
+    init(initialMonth: Date = .now) {
+        let cal = Calendar.current
+        _displayedMonth = State(initialValue: initialMonth)
+        if cal.isDate(initialMonth, equalTo: .now, toGranularity: .month) {
+            _selectedDate = State(initialValue: cal.startOfDay(for: .now))
+        } else if let first = cal.date(from: cal.dateComponents([.year, .month], from: initialMonth)) {
+            _selectedDate = State(initialValue: cal.startOfDay(for: first))
+        } else {
+            _selectedDate = State(initialValue: cal.startOfDay(for: initialMonth))
+        }
+    }
     private let weekdays = ["일", "월", "화", "수", "목", "금", "토"]
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 7)
 
@@ -223,10 +235,20 @@ struct CalendarInsightView: View {
                                     .background(Circle().fill(catColor.opacity(0.16)))
 
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(tx.merchant)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(AppTheme.primaryText)
-                                        .lineLimit(1)
+                                    HStack(spacing: 6) {
+                                        Text(tx.merchant)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(AppTheme.primaryText)
+                                            .lineLimit(1)
+                                        if tx.isDutchPayApplied {
+                                            Text("더치")
+                                                .font(.system(size: 10, weight: .bold))
+                                                .foregroundStyle(AppTheme.toggleLavender)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(Capsule().fill(AppTheme.toggleLavender.opacity(0.18)))
+                                        }
+                                    }
                                     Text("\(tx.category?.name ?? DefaultDataSeeder.uncategorizedName) · \(tx.account?.name ?? "미지정")")
                                         .font(.caption2)
                                         .foregroundStyle(AppTheme.secondaryText)

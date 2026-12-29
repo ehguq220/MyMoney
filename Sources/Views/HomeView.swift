@@ -12,7 +12,7 @@ struct HomeView: View {
 
     @State private var displayedMonth: Date = .now
     @State private var weeklyReferenceDate: Date = .now
-    @State private var selectedFilterDate: Date?
+    @State private var selectedFilterDate: Date? = Calendar.current.startOfDay(for: .now)
     @State private var selectedTransaction: Transaction?
 
     private let calendar = Calendar.current
@@ -79,13 +79,12 @@ struct HomeView: View {
         calendar.isDate(weeklyReferenceDate, equalTo: .now, toGranularity: .weekOfYear)
     }
 
+    private var activeSelectedDay: Date {
+        selectedFilterDate ?? calendar.startOfDay(for: .now)
+    }
+
     private var filteredTransactions: [Transaction] {
-        if let filterDate = selectedFilterDate {
-            return allTransactions.filter { calendar.isDate($0.date, inSameDayAs: filterDate) }
-        }
-        return allTransactions.filter {
-            calendar.isDate($0.date, equalTo: displayedMonth, toGranularity: .month)
-        }
+        allTransactions.filter { calendar.isDate($0.date, inSameDayAs: activeSelectedDay) }
     }
 
     private var groupedTransactions: [(day: Date, items: [Transaction])] {
@@ -113,10 +112,11 @@ struct HomeView: View {
                             onNextWeek: { shiftWeek(by: 1) },
                             onResetToCurrentWeek: {
                                 weeklyReferenceDate = .now
-                                selectedFilterDate = nil
+                                selectedFilterDate = calendar.startOfDay(for: .now)
                             },
                             isCurrentWeek: isViewingCurrentWeek
                         )
+                        transactionListSection
                         HomeBudgetsCard(overview: budgetOverview)
                         HomeCategoryDonutCard(
                             items: categoryBreakdown,
@@ -124,7 +124,6 @@ struct HomeView: View {
                         )
                         HomeSubscriptionsCard(overview: subscriptionOverview)
                         HomeGoalsCard(goals: goals)
-                        transactionListSection
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
@@ -176,7 +175,7 @@ struct HomeView: View {
                 Button("이번 달") {
                     displayedMonth = .now
                     weeklyReferenceDate = .now
-                    selectedFilterDate = nil
+                    selectedFilterDate = calendar.startOfDay(for: .now)
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(AppTheme.primaryText)
@@ -287,41 +286,43 @@ struct HomeView: View {
     }
 
     private var transactionListSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                if let filterDate = selectedFilterDate {
-                    Text(dayHeaderTitle(filterDate))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(AppTheme.primaryText)
+        let showingToday = calendar.isDateInToday(activeSelectedDay)
 
-                    Button {
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text(showingToday ? "오늘 · \(dayHeaderTitle(activeSelectedDay))" : dayHeaderTitle(activeSelectedDay))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.primaryText)
+
+                if !showingToday {
+                    Button("오늘로") {
                         withAnimation(.snappy(duration: 0.2)) {
-                            selectedFilterDate = nil
+                            weeklyReferenceDate = .now
+                            selectedFilterDate = calendar.startOfDay(for: .now)
                         }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("필터 해제")
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .bold))
-                        }
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.black)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(Color.white))
                     }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(AppTheme.toggleLavender))
                     .buttonStyle(.plain)
-                } else {
-                    Text("거래 내역")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(AppTheme.primaryText)
                 }
 
                 Spacer()
 
-                Text("\(filteredTransactions.count)건")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(AppTheme.secondaryText)
+                NavigationLink {
+                    CalendarInsightView(initialMonth: displayedMonth)
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("전체 보기")
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .bold))
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.toggleLavender)
+                }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 4)
 
@@ -409,6 +410,15 @@ struct HomeView: View {
                             .padding(.vertical, 2)
                             .background(Capsule().fill(AppTheme.warningAccent.opacity(0.16)))
                     }
+
+                    if tx.isDutchPayApplied {
+                        Text("더치")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(AppTheme.toggleLavender)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(AppTheme.toggleLavender.opacity(0.18)))
+                    }
                 }
 
                 HStack(spacing: 6) {
@@ -458,7 +468,7 @@ struct HomeView: View {
             Image(systemName: "tray")
                 .font(.title2)
                 .foregroundStyle(AppTheme.tertiaryText)
-            Text(selectedFilterDate == nil ? "이 달에 기록된 거래가 없습니다" : "선택한 날짜에 거래가 없습니다")
+            Text(calendar.isDateInToday(activeSelectedDay) ? "오늘 기록된 거래가 없습니다" : "선택한 날짜에 거래가 없습니다")
                 .font(.subheadline)
                 .foregroundStyle(AppTheme.secondaryText)
             Button("직접 거래 추가하기") {
@@ -501,11 +511,12 @@ struct HomeView: View {
     private func shiftMonth(by delta: Int) {
         if let updated = calendar.date(byAdding: .month, value: delta, to: displayedMonth) {
             displayedMonth = updated
-            selectedFilterDate = nil
             if calendar.isDate(updated, equalTo: .now, toGranularity: .month) {
                 weeklyReferenceDate = .now
+                selectedFilterDate = calendar.startOfDay(for: .now)
             } else if let firstDay = calendar.date(from: calendar.dateComponents([.year, .month], from: updated)) {
                 weeklyReferenceDate = firstDay
+                selectedFilterDate = calendar.startOfDay(for: firstDay)
             }
         }
     }
@@ -513,7 +524,11 @@ struct HomeView: View {
     private func shiftWeek(by delta: Int) {
         if let updated = calendar.date(byAdding: .day, value: delta * 7, to: weeklyReferenceDate) {
             weeklyReferenceDate = updated
-            selectedFilterDate = nil
+            if calendar.isDate(updated, equalTo: .now, toGranularity: .weekOfYear) {
+                selectedFilterDate = calendar.startOfDay(for: .now)
+            } else {
+                selectedFilterDate = calendar.startOfDay(for: updated)
+            }
         }
     }
 }

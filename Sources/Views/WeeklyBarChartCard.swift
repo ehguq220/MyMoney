@@ -81,7 +81,7 @@ struct WeeklyBarChartCard: View {
                 Button {
                     withAnimation(.snappy(duration: 0.2)) {
                         if isSelected {
-                            selectedDate = nil
+                            selectedDate = calendar.startOfDay(for: .now)
                         } else {
                             selectedDate = day.date
                         }
