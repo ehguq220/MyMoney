@@ -462,9 +462,8 @@ struct TransactionEditorSheet: View {
             tx.category = chosenCategory
         }
 
-        // Remember user's chosen expense category in MerchantCategoryCache for future Apple Pay taps.
-        if type == .expense,
-           let chosenCategory,
+        // Remember user's chosen category in MerchantCategoryCache for future transactions.
+        if let chosenCategory,
            chosenCategory.name != DefaultDataSeeder.uncategorizedName
         {
             try? TransactionPipelineService.upsertCategoryCache(

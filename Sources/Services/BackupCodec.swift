@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct BackupPayload: Codable, Sendable, Equatable {
-    static let currentSchemaVersion = 2
+    static let currentSchemaVersion = 3
 
     let schemaVersion: Int
     let exportedAt: Date
@@ -46,6 +46,60 @@ struct BackupPayload: Codable, Sendable, Equatable {
         let categoryId: UUID?
         let isMerged: Bool
         let mergedRawSourcesJSON: String?
+        let originalAmount: Int?
+        let splitCount: Int?
+
+        init(
+            id: UUID,
+            date: Date,
+            amount: Int,
+            type: TransactionType,
+            merchant: String,
+            memo: String?,
+            source: TransactionSource,
+            accountId: UUID?,
+            categoryId: UUID?,
+            isMerged: Bool,
+            mergedRawSourcesJSON: String?,
+            originalAmount: Int? = nil,
+            splitCount: Int? = nil
+        ) {
+            self.id = id
+            self.date = date
+            self.amount = amount
+            self.type = type
+            self.merchant = merchant
+            self.memo = memo
+            self.source = source
+            self.accountId = accountId
+            self.categoryId = categoryId
+            self.isMerged = isMerged
+            self.mergedRawSourcesJSON = mergedRawSourcesJSON
+            self.originalAmount = originalAmount
+            self.splitCount = splitCount
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case id, date, amount, type, merchant, memo, source, accountId, categoryId
+            case isMerged, mergedRawSourcesJSON, originalAmount, splitCount
+        }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.id = try c.decode(UUID.self, forKey: .id)
+            self.date = try c.decode(Date.self, forKey: .date)
+            self.amount = try c.decode(Int.self, forKey: .amount)
+            self.type = try c.decode(TransactionType.self, forKey: .type)
+            self.merchant = try c.decode(String.self, forKey: .merchant)
+            self.memo = try c.decodeIfPresent(String.self, forKey: .memo)
+            self.source = try c.decode(TransactionSource.self, forKey: .source)
+            self.accountId = try c.decodeIfPresent(UUID.self, forKey: .accountId)
+            self.categoryId = try c.decodeIfPresent(UUID.self, forKey: .categoryId)
+            self.isMerged = try c.decode(Bool.self, forKey: .isMerged)
+            self.mergedRawSourcesJSON = try c.decodeIfPresent(String.self, forKey: .mergedRawSourcesJSON)
+            self.originalAmount = try c.decodeIfPresent(Int.self, forKey: .originalAmount)
+            self.splitCount = try c.decodeIfPresent(Int.self, forKey: .splitCount)
+        }
     }
 
     struct MerchantCategoryCacheDTO: Codable, Sendable, Equatable {
@@ -296,7 +350,9 @@ enum BackupCodec {
                     accountId: $0.account?.id,
                     categoryId: $0.category?.id,
                     isMerged: $0.isMerged,
-                    mergedRawSourcesJSON: $0.mergedRawSourcesJSON
+                    mergedRawSourcesJSON: $0.mergedRawSourcesJSON,
+                    originalAmount: $0.originalAmount,
+                    splitCount: $0.splitCount
                 )
             },
             merchantCategoryCaches: caches.map {
@@ -427,7 +483,9 @@ enum BackupCodec {
                 account: dto.accountId.flatMap { accountsById[$0] },
                 category: dto.categoryId.flatMap { categoriesById[$0] },
                 isMerged: dto.isMerged,
-                mergedRawSourcesJSON: dto.mergedRawSourcesJSON
+                mergedRawSourcesJSON: dto.mergedRawSourcesJSON,
+                originalAmount: dto.originalAmount,
+                splitCount: dto.splitCount
             )
             context.insert(transaction)
         }

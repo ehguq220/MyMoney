@@ -4,6 +4,7 @@ import SwiftUI
 struct CategoryManagementView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \Category.sortOrder) private var categories: [Category]
+    @Query(sort: \MerchantCategoryCache.updatedAt, order: .reverse) private var learnedMerchants: [MerchantCategoryCache]
 
     @State private var isShowingAddSheet = false
     @State private var editingCategory: Category?
@@ -23,6 +24,41 @@ struct CategoryManagementView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 20) {
+                    NavigationLink {
+                        LearnedMerchantsView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "brain.head.profile")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(AppTheme.toggleLavender)
+                                .frame(width: 36, height: 36)
+                                .background(Circle().fill(AppTheme.toggleLavender.opacity(0.16)))
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("기억한 가맹점")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(AppTheme.primaryText)
+                                Text("결제된 가맹점의 자동 카테고리를 관리합니다")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.secondaryText)
+                            }
+
+                            Spacer()
+
+                            Text("\(learnedMerchants.count)곳")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(AppTheme.secondaryText)
+
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(AppTheme.tertiaryText)
+                        }
+                        .padding(14)
+                        .darkCardStyle(cornerRadius: 18)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
                     categorySection(title: "지출 카테고리", items: expenseCategories)
                     categorySection(title: "수입 카테고리", items: incomeCategories)
                 }
@@ -139,6 +175,7 @@ private struct CategoryEditorSheet: View {
     @State private var name: String = ""
     @State private var sfSymbol: String = "tag.fill"
     @State private var colorHex: String = "#F97316"
+    @State private var customColor: Color = Color(hex: "#F97316")
     @State private var isIncome: Bool = false
     @State private var didInit = false
 
@@ -189,7 +226,7 @@ private struct CategoryEditorSheet: View {
                         }
                         .pickerStyle(.segmented)
 
-                        VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 12) {
                             Text("색상")
                                 .font(.caption)
                                 .foregroundStyle(AppTheme.secondaryText)
@@ -197,12 +234,13 @@ private struct CategoryEditorSheet: View {
                                 ForEach(AppTheme.curatedCategoryColors, id: \.self) { hex in
                                     Button {
                                         colorHex = hex
+                                        customColor = Color(hex: hex)
                                     } label: {
                                         Circle()
                                             .fill(Color(hex: hex))
                                             .frame(width: 34, height: 34)
                                             .overlay {
-                                                if colorHex == hex {
+                                                if colorHex.caseInsensitiveCompare(hex) == .orderedSame {
                                                     Circle()
                                                         .strokeBorder(Color.white, lineWidth: 2.5)
                                                         .padding(-3)
@@ -212,6 +250,21 @@ private struct CategoryEditorSheet: View {
                                     .buttonStyle(.plain)
                                 }
                             }
+
+                            ColorPicker("색상 직접 고르기", selection: $customColor, supportsOpacity: false)
+                                .font(.subheadline)
+                                .foregroundStyle(AppTheme.primaryText)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(AppTheme.surfaceElevated)
+                                )
+                                .onChange(of: customColor) { _, newColor in
+                                    if let hex = newColor.toHexString() {
+                                        colorHex = hex
+                                    }
+                                }
                         }
 
                         VStack(alignment: .leading, spacing: 10) {
@@ -262,7 +315,10 @@ private struct CategoryEditorSheet: View {
                     name = category.name
                     sfSymbol = category.sfSymbol
                     colorHex = category.colorHex
+                    customColor = Color(hex: category.colorHex)
                     isIncome = category.isIncome
+                } else {
+                    customColor = Color(hex: colorHex)
                 }
             }
         }

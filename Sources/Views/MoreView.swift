@@ -241,7 +241,7 @@ struct MoreView: View {
             sectionTitle("데이터 및 디버그")
 
             VStack(alignment: .leading, spacing: 12) {
-                Text("백업 내보내기 / 복원 (v2 스키마 · v1 호환)")
+                Text("백업 내보내기 / 복원 (v3 스키마 · v1/v2 호환)")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(AppTheme.primaryText)
 

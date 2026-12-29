@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import SwiftUI
 import XCTest
 @testable import MyMoney
 
@@ -608,6 +609,15 @@ final class TransactionPipelineServiceTests: XCTestCase {
         XCTAssertNil(saved.account, "Unmatched accountHint must remain nil, never default Apple Pay card")
         XCTAssertEqual(saved.category?.name, "카페·간식")
         XCTAssertTrue(saved.memo?.contains("150캐시백") == true, "Cashback text in title must be appended to memo")
+
+        // Verify separate cashback income transaction (+150원 under 환급·캐시백)
+        let cashbackTx = try XCTUnwrap(
+            context.fetch(FetchDescriptor<Transaction>()).first(where: { $0.merchant == "샘플카페 캐시백" })
+        )
+        XCTAssertEqual(cashbackTx.type, .income)
+        XCTAssertEqual(cashbackTx.amount, 150)
+        XCTAssertEqual(cashbackTx.category?.name, "환급·캐시백")
+        XCTAssertNil(cashbackTx.account)
     }
 }
 
@@ -663,7 +673,8 @@ final class TossNotificationFastPathParserTests: XCTestCase {
                 type: .expense,
                 merchant: "샘플마트",
                 accountHint: "테스트체크카드",
-                cashbackNote: "200원 캐시백"
+                cashbackNote: "200원 캐시백",
+                cashbackAmount: 200
             )
         )
 
@@ -676,14 +687,16 @@ final class TossNotificationFastPathParserTests: XCTestCase {
         XCTAssertEqual(withInstallmentParen?.merchant, "샘플베이커리")
         XCTAssertNil(withInstallmentParen?.accountHint, "Installment keywords in parentheses must be ignored")
         XCTAssertEqual(withInstallmentParen?.cashbackNote, "50캐시백")
+        XCTAssertEqual(withInstallmentParen?.cashbackAmount, 50)
 
         let refundPatternB = TossNotificationFastPathParser.parse(
-            title: "",
+            title: "123캐시백",
             subtitle: nil,
             body: "6,000원 취소 | 샘플베이커리 잔액 91,000원 (테스트체크카드)"
         )
         XCTAssertEqual(refundPatternB?.type, .refund)
         XCTAssertEqual(refundPatternB?.amount, 6_000)
+        XCTAssertNil(refundPatternB?.cashbackAmount, "Refund notifications must never emit cashback income")
     }
 
     func testNonPaymentNoiseReturnsNilFromFastPathAndIsRejectedByNoiseFilter() {
@@ -791,7 +804,7 @@ final class BackupV2MigrationTests: XCTestCase {
 
         let exportedData = try BackupCodec.exportBackup(from: sourceContext)
         let decoded = try BackupCodec.decode(exportedData)
-        XCTAssertEqual(decoded.schemaVersion, 2)
+        XCTAssertEqual(decoded.schemaVersion, 3)
         XCTAssertEqual(decoded.budgets.count, 2)
         XCTAssertEqual(decoded.goals.count, 1)
         XCTAssertEqual(decoded.recurringRules.count, 1)
@@ -1000,5 +1013,181 @@ final class InsightsAnalyticsTests: XCTestCase {
         XCTAssertEqual(cloudStatus?.hasActualPayment, false)
         XCTAssertNil(cloudStatus?.actualSpentThisMonth)
         XCTAssertNil(cloudStatus?.variance)
+    }
+}
+
+final class ColorHexTests: XCTestCase {
+    func testColorHexRoundTripAccuracy() {
+        let samples = ["#8E82E8", "#F97316", "#000000", "#FFFFFF", "#10B981", "#3B82F6"]
+        for hex in samples {
+            let color = Color(hex: hex)
+            XCTAssertEqual(color.toHexString(), hex, "Round-trip mismatch for \(hex)")
+        }
+    }
+}
+
+final class MerchantCategoryCacheTests: XCTestCase {
+    @MainActor
+    func testUpsertOverrideLookupAndDeleteLearnedMerchant() async throws {
+        let container = try AppModelContainer.makeInMemoryContainer()
+        let context = ModelContext(container)
+        try DefaultDataSeeder.seedIfNeeded(in: context)
+
+        let food = try XCTUnwrap(context.fetch(FetchDescriptor<MyMoney.Category>()).first(where: { $0.name == "식비" }))
+        let cafe = try XCTUnwrap(context.fetch(FetchDescriptor<MyMoney.Category>()).first(where: { $0.name == "카페·간식" }))
+
+        // Upsert with normalization
+        try TransactionPipelineService.upsertCategoryCache(merchant: "(주) 샘플로스터리  ", categoryId: food.id, in: context)
+        try context.save()
+
+        let normalized = MerchantCategoryCache.normalize("(주) 샘플로스터리  ")
+        XCTAssertEqual(normalized, "샘플로스터리")
+
+        let fetchedInitial = try context.fetch(FetchDescriptor<MerchantCategoryCache>())
+        XCTAssertEqual(fetchedInitial.count, 1)
+        XCTAssertEqual(fetchedInitial.first?.categoryId, food.id)
+
+        // Override existing learned merchant to cafe
+        try TransactionPipelineService.upsertCategoryCache(merchant: "샘플로스터리", categoryId: cafe.id, in: context)
+        try context.save()
+
+        let fetchedUpdated = try context.fetch(FetchDescriptor<MerchantCategoryCache>())
+        XCTAssertEqual(fetchedUpdated.count, 1)
+        XCTAssertEqual(fetchedUpdated.first?.categoryId, cafe.id)
+
+        // Incoming notification must inherit learned category (cafe) even if AI suggests something else
+        let mockAI = MockAIParser()
+        mockAI.parseResult = .success(
+            ParsedNotification(
+                merchant: "샘플로스터리",
+                amount: 5_500,
+                type: .expense,
+                categoryName: "쇼핑",
+                accountHint: nil,
+                isValidTransaction: true
+            )
+        )
+        _ = await TransactionPipelineService.processNotification(
+            title: "승인 알림",
+            subtitle: nil,
+            body: "5,500원 일시불 승인 샘플로스터리",
+            accountName: nil,
+            in: context,
+            aiParser: mockAI
+        )
+        let savedTx = try XCTUnwrap(context.fetch(FetchDescriptor<Transaction>()).first(where: { $0.merchant == "샘플로스터리" }))
+        XCTAssertEqual(savedTx.category?.id, cafe.id)
+
+        // Delete learned merchant
+        if let entry = fetchedUpdated.first {
+            context.delete(entry)
+            try context.save()
+        }
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<MerchantCategoryCache>()), 0)
+    }
+}
+
+final class DutchPayAndBackupV3Tests: XCTestCase {
+    func testDutchPayCalculatorHalfUpRoundingAndThreeDecimalFormat() {
+        let split3 = DutchPayCalculator.split(originalAmount: 10_000, divisor: 3)
+        XCTAssertEqual(split3.roundedShare, 3_333)
+        XCTAssertEqual(split3.exactFormatted, "3,333.333원")
+
+        let split2Odd = DutchPayCalculator.split(originalAmount: 1_001, divisor: 2)
+        XCTAssertEqual(split2Odd.roundedShare, 501)
+        XCTAssertEqual(split2Odd.exactFormatted, "500.500원")
+
+        let split2Even = DutchPayCalculator.split(originalAmount: 10_000, divisor: 2)
+        XCTAssertEqual(split2Even.roundedShare, 5_000)
+        XCTAssertEqual(split2Even.exactFormatted, "5,000.000원")
+    }
+
+    @MainActor
+    func testTransactionDutchPayApplyRestoreAndV2ToV3BackupCompatibility() throws {
+        let tx = Transaction(amount: 10_000, type: .expense, merchant: "샘플회식", source: .manual)
+        XCTAssertFalse(tx.isDutchPayApplied)
+
+        tx.applyDutchPay(divisor: 3)
+        XCTAssertTrue(tx.isDutchPayApplied)
+        XCTAssertEqual(tx.amount, 3_333)
+        XCTAssertEqual(tx.originalAmount, 10_000)
+        XCTAssertEqual(tx.splitCount, 3)
+
+        tx.applyDutchPay(customShare: 4_200)
+        XCTAssertTrue(tx.isDutchPayApplied)
+        XCTAssertEqual(tx.amount, 4_200)
+        XCTAssertEqual(tx.originalAmount, 10_000)
+        XCTAssertNil(tx.splitCount)
+
+        tx.clearDutchPay()
+        XCTAssertFalse(tx.isDutchPayApplied)
+        XCTAssertEqual(tx.amount, 10_000)
+        XCTAssertNil(tx.originalAmount)
+        XCTAssertNil(tx.splitCount)
+
+        // V3 backup round-trip with Dutch Pay fields + MerchantCategoryCache
+        let sourceContainer = try AppModelContainer.makeInMemoryContainer()
+        let sourceContext = ModelContext(sourceContainer)
+        try DefaultDataSeeder.seedIfNeeded(in: sourceContext)
+        let cat = try XCTUnwrap(sourceContext.fetch(FetchDescriptor<MyMoney.Category>()).first)
+
+        let splitTx = Transaction(
+            amount: 3_333,
+            type: .expense,
+            merchant: "샘플모임",
+            source: .manual,
+            category: cat,
+            originalAmount: 10_000,
+            splitCount: 3
+        )
+        sourceContext.insert(splitTx)
+        try TransactionPipelineService.upsertCategoryCache(merchant: "샘플모임", categoryId: cat.id, in: sourceContext)
+        try sourceContext.save()
+
+        let exportedV3 = try BackupCodec.exportBackup(from: sourceContext)
+        let targetContainer = try AppModelContainer.makeInMemoryContainer()
+        let targetContext = ModelContext(targetContainer)
+        _ = try BackupCodec.restoreBackup(from: exportedV3, into: targetContext)
+
+        let restoredTx = try XCTUnwrap(targetContext.fetch(FetchDescriptor<Transaction>()).first)
+        XCTAssertEqual(restoredTx.amount, 3_333)
+        XCTAssertEqual(restoredTx.originalAmount, 10_000)
+        XCTAssertEqual(restoredTx.splitCount, 3)
+        XCTAssertTrue(restoredTx.isDutchPayApplied)
+        XCTAssertEqual(try targetContext.fetchCount(FetchDescriptor<MerchantCategoryCache>()), 1)
+
+        // Legacy V2 JSON without originalAmount / splitCount must decode cleanly
+        let legacyV2JSON = """
+        {
+          "schemaVersion": 2,
+          "exportedAt": "2026-12-28T00:00:00Z",
+          "accounts": [],
+          "categories": [],
+          "transactions": [
+            {
+              "id": "\(UUID().uuidString)",
+              "date": "2026-12-20T12:00:00Z",
+              "amount": 9500,
+              "type": "expense",
+              "merchant": "샘플V2",
+              "memo": null,
+              "source": "manual",
+              "accountId": null,
+              "categoryId": null,
+              "isMerged": false,
+              "mergedRawSourcesJSON": null
+            }
+          ],
+          "merchantCategoryCaches": [],
+          "shortcutDebugLogs": [],
+          "budgets": [],
+          "goals": [],
+          "recurringRules": []
+        }
+        """
+        let v2Decoded = try BackupCodec.decode(Data(legacyV2JSON.utf8))
+        XCTAssertEqual(v2Decoded.transactions.first?.amount, 9_500)
+        XCTAssertNil(v2Decoded.transactions.first?.originalAmount)
+        XCTAssertNil(v2Decoded.transactions.first?.splitCount)
     }
 }

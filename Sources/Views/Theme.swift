@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum AppTheme {
     static let background = Color.black
@@ -24,12 +25,22 @@ enum AppTheme {
     ]
 
     static let curatedCategorySymbols: [String] = [
-        "fork.knife", "cup.and.saucer.fill", "tram.fill", "bag.fill",
-        "cart.fill", "cross.case.fill", "ticket.fill", "house.fill",
-        "car.fill", "airplane", "book.fill", "gift.fill",
-        "bolt.fill", "wifi", "tshirt.fill", "dumbbell.fill",
-        "arrow.left.arrow.right", "banknote.fill", "plus.circle.fill",
-        "arrow.uturn.backward.circle.fill", "star.fill", "questionmark.circle.fill",
+        // Food & Cafe
+        "fork.knife", "cup.and.saucer.fill", "takeoutbag.and.cup.and.straw.fill", "wineglass.fill", "birthday.cake.fill",
+        // Groceries & Daily Life
+        "cart.fill", "basket.fill", "bag.fill", "tshirt.fill", "scissors",
+        // Transport & Travel
+        "tram.fill", "bus.fill", "car.fill", "fuelpump.fill", "bicycle", "airplane", "suitcase.fill",
+        // Housing, Utilities & Tech
+        "house.fill", "bolt.fill", "drop.fill", "wifi", "iphone", "laptopcomputer",
+        // Health, Fitness & Pets
+        "cross.case.fill", "pills.fill", "heart.fill", "dumbbell.fill", "pawprint.fill",
+        // Leisure, Culture & Education
+        "ticket.fill", "film.fill", "music.note", "gamecontroller.fill", "book.fill", "graduationcap.fill",
+        // Social, Subscriptions & Finance
+        "gift.fill", "person.2.fill", "repeat", "creditcard.fill", "arrow.left.arrow.right",
+        "banknote.fill", "chart.line.uptrend.xyaxis", "plus.circle.fill", "arrow.uturn.backward.circle.fill",
+        "star.fill", "tag.fill", "questionmark.circle.fill",
     ]
 
     static let curatedGoalSymbols: [String] = [
@@ -57,6 +68,39 @@ extension Color {
             b = 0.6
         }
         self.init(red: r, green: g, blue: b)
+    }
+
+    /// Converts this SwiftUI Color to an uppercase 6-digit `#RRGGBB` sRGB hex string.
+    func toHexString() -> String? {
+        let uiColor = UIColor(self)
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+
+        if let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+           let converted = uiColor.cgColor.converted(to: srgb, intent: .defaultIntent, options: nil),
+           let components = converted.components
+        {
+            if components.count >= 3 {
+                r = components[0]
+                g = components[1]
+                b = components[2]
+            } else if components.count >= 1 {
+                r = components[0]
+                g = components[0]
+                b = components[0]
+            } else {
+                return nil
+            }
+        } else if !uiColor.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            return nil
+        }
+
+        let ri = Int((min(max(r, 0), 1) * 255.0).rounded())
+        let gi = Int((min(max(g, 0), 1) * 255.0).rounded())
+        let bi = Int((min(max(b, 0), 1) * 255.0).rounded())
+        return String(format: "#%02X%02X%02X", ri, gi, bi)
     }
 }
 

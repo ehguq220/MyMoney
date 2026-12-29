@@ -253,13 +253,33 @@ enum TransactionPipelineService {
                 )
 
                 let outcome = try DeduplicationEngine.saveOrMerge(candidate: candidate, in: context)
+
+                // If an expense notification also includes cashback (e.g., "123캐시백"), record a separate income entry.
+                var cashbackLogSuffix = ""
+                if fastMatch.type == .expense, let cashbackAmount = fastMatch.cashbackAmount, cashbackAmount > 0 {
+                    let cashbackCategory = try ensureCashbackCategory(in: categories, context: context)
+                    let cashbackTx = Transaction(
+                        date: receivedAt,
+                        amount: cashbackAmount,
+                        type: .income,
+                        merchant: "\(fastMatch.merchant) 캐시백",
+                        memo: fastMatch.cashbackNote,
+                        source: .notification,
+                        account: matchedAccount,
+                        category: cashbackCategory
+                    )
+                    context.insert(cashbackTx)
+                    try context.save()
+                    cashbackLogSuffix = " + 캐시백 +\(cashbackAmount.formatted())원"
+                }
+
                 switch outcome {
                 case .saved(let tx):
                     try ShortcutLogStore.append(
                         source: .notification,
                         rawInput: rawInput,
                         status: .saved,
-                        reason: "토스 정규식(\(fastMatch.pattern.rawValue)) 저장 완료 (\(tx.type.displayName), 카테고리: \(tx.category?.name ?? DefaultDataSeeder.uncategorizedName))",
+                        reason: "토스 정규식(\(fastMatch.pattern.rawValue)) 저장 완료 (\(tx.type.displayName), 카테고리: \(tx.category?.name ?? DefaultDataSeeder.uncategorizedName))\(cashbackLogSuffix)",
                         in: context
                     )
                     return .saved(merchant: tx.merchant, amount: tx.amount, type: tx.type)
@@ -269,7 +289,7 @@ enum TransactionPipelineService {
                         source: .notification,
                         rawInput: rawInput,
                         status: .merged,
-                        reason: "기존 Apple Pay 거래와 120초 이내 교차 병합 완료 (토스 \(fastMatch.pattern.rawValue))",
+                        reason: "기존 Apple Pay 거래와 120초 이내 교차 병합 완료 (토스 \(fastMatch.pattern.rawValue))\(cashbackLogSuffix)",
                         in: context
                     )
                     return .merged(merchant: tx.merchant, amount: tx.amount, type: tx.type)
@@ -479,22 +499,36 @@ enum TransactionPipelineService {
         categories: [Category],
         in context: ModelContext
     ) throws -> Category {
-        if let matched = matchCategory(named: suggestedName, in: categories),
-           matched.name != DefaultDataSeeder.uncategorizedName
-        {
-            if transactionType == .expense {
-                try upsertCategoryCache(merchant: merchant, categoryId: matched.id, in: context)
-            }
-            return matched
-        }
-
-        if transactionType == .expense,
-           let cached = try lookupCachedCategory(for: merchant, in: context)
-        {
+        // 1. Honor user's learned MerchantCategoryCache rule first before AI category suggestion.
+        if let cached = try lookupCachedCategory(for: merchant, in: context) {
             return cached
         }
 
+        // 2. Otherwise adopt AI's category suggestion and learn it for future transactions.
+        if let matched = matchCategory(named: suggestedName, in: categories),
+           matched.name != DefaultDataSeeder.uncategorizedName
+        {
+            try upsertCategoryCache(merchant: merchant, categoryId: matched.id, in: context)
+            return matched
+        }
+
         return try DefaultDataSeeder.ensureUncategorizedCategory(in: context)
+    }
+
+    private static func ensureCashbackCategory(in categories: [Category], context: ModelContext) throws -> Category {
+        if let existing = categories.first(where: { $0.name == "환급·캐시백" }) {
+            return existing
+        }
+        let created = Category(
+            name: "환급·캐시백",
+            sfSymbol: "arrow.uturn.backward.circle.fill",
+            colorHex: "#14B8A6",
+            isIncome: true,
+            sortOrder: 102
+        )
+        context.insert(created)
+        try context.save()
+        return created
     }
 
     private static func lookupCachedCategory(for merchant: String, in context: ModelContext) throws -> Category? {

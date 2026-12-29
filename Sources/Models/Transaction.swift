@@ -32,6 +32,14 @@ final class Transaction {
     var category: Category?
     var isMerged: Bool
     var mergedRawSourcesJSON: String?
+    /// Stores pre-split total amount when Dutch Pay is applied; `nil` when not split.
+    var originalAmount: Int?
+    /// Stores divisor `N` for N-way split; `nil` for custom-amount split or when not split.
+    var splitCount: Int?
+
+    var isDutchPayApplied: Bool {
+        originalAmount != nil
+    }
 
     var type: TransactionType {
         get { TransactionType(rawValue: typeRaw) ?? .expense }
@@ -54,7 +62,9 @@ final class Transaction {
         account: Account? = nil,
         category: Category? = nil,
         isMerged: Bool = false,
-        mergedRawSourcesJSON: String? = nil
+        mergedRawSourcesJSON: String? = nil,
+        originalAmount: Int? = nil,
+        splitCount: Int? = nil
     ) {
         self.id = id
         self.date = date
@@ -67,5 +77,29 @@ final class Transaction {
         self.category = category
         self.isMerged = isMerged
         self.mergedRawSourcesJSON = mergedRawSourcesJSON
+        self.originalAmount = originalAmount
+        self.splitCount = splitCount
+    }
+
+    func applyDutchPay(divisor: Int) {
+        let baseTotal = originalAmount ?? amount
+        let result = DutchPayCalculator.split(originalAmount: baseTotal, divisor: divisor)
+        self.originalAmount = baseTotal
+        self.splitCount = result.divisor
+        self.amount = result.roundedShare
+    }
+
+    func applyDutchPay(customShare: Int) {
+        let baseTotal = originalAmount ?? amount
+        self.originalAmount = baseTotal
+        self.splitCount = nil
+        self.amount = max(0, customShare)
+    }
+
+    func clearDutchPay() {
+        guard let original = originalAmount else { return }
+        self.amount = original
+        self.originalAmount = nil
+        self.splitCount = nil
     }
 }
