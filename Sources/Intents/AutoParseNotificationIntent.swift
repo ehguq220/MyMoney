@@ -9,23 +9,34 @@ struct AutoParseNotificationIntent: AppIntent {
     static let supportedModes: IntentModes = .background
 
     @Parameter(title: "제목")
-    var title: String
+    var title: String?
 
     @Parameter(title: "부제목")
     var subtitle: String?
 
     @Parameter(title: "내용")
-    var body: String
+    var body: String?
+
+    @Parameter(title: "계좌")
+    var account: AccountAppEntity?
 
     @Parameter(title: "계좌/카드 이름")
     var accountName: String?
 
+    static var parameterSummary: some ParameterSummary {
+        Summary("알림 자동 분석: \(\.$title) / \(\.$subtitle) / \(\.$body)") {
+            \.$account
+            \.$accountName
+        }
+    }
+
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let outcome = await TransactionPipelineService.handleNotificationIntent(
-            title: title,
+            title: title ?? "",
             subtitle: subtitle,
-            body: body,
-            accountName: accountName
+            body: body ?? "",
+            accountId: account?.id,
+            accountName: account?.name ?? accountName
         )
         return .result(value: outcome.summaryMessage)
     }

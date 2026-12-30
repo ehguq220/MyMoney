@@ -1180,3 +1180,151 @@ final class DutchPayAndBackupV3Tests: XCTestCase {
         XCTAssertNil(v2Decoded.transactions.first?.splitCount)
     }
 }
+
+final class UnifiedNotificationShortcutTests: XCTestCase {
+    func testMessageSplitterHandlesTitleSubtitleBodySlashAndNewlineFormats() {
+        // 1. Standard Shortcuts `[제목] / [부제] / [본문]` with empty subtitle (two spaces between slashes)
+        let patternAEmptySubtitle = NotificationMessageSplitter.split(
+            "1,100원 결제 /  / 테스트카드 | 샘플상점(일시불)"
+        )
+        XCTAssertEqual(patternAEmptySubtitle.title, "1,100원 결제")
+        XCTAssertNil(patternAEmptySubtitle.subtitle)
+        XCTAssertEqual(patternAEmptySubtitle.body, "테스트카드 | 샘플상점(일시불)")
+
+        // 2. Single space between slashes + `" / "` inside merchant name in body
+        let singleSpaceEmptySubtitle = NotificationMessageSplitter.split(
+            "1,100원 결제 / / 테스트카드 | 샘플카페 / 본점(일시불)"
+        )
+        XCTAssertEqual(singleSpaceEmptySubtitle.title, "1,100원 결제")
+        XCTAssertNil(singleSpaceEmptySubtitle.subtitle)
+        XCTAssertEqual(singleSpaceEmptySubtitle.body, "테스트카드 | 샘플카페 / 본점(일시불)")
+
+        // 3. Non-empty subtitle + `" / "` inside body
+        let withSubtitle = NotificationMessageSplitter.split(
+            "25원 캐시백 / 카드알림 / 8,500원 결제 | 샘플교통 / 터미널(모바일결제) 잔액 100,000원(테스트체크카드)"
+        )
+        XCTAssertEqual(withSubtitle.title, "25원 캐시백")
+        XCTAssertEqual(withSubtitle.subtitle, "카드알림")
+        XCTAssertEqual(
+            withSubtitle.body,
+            "8,500원 결제 | 샘플교통 / 터미널(모바일결제) 잔액 100,000원(테스트체크카드)"
+        )
+
+        // 4. Two-part `[제목] / [본문]`
+        let twoPart = NotificationMessageSplitter.split(
+            "1,100원 결제 / 테스트카드 | 샘플상점(일시불)"
+        )
+        XCTAssertEqual(twoPart.title, "1,100원 결제")
+        XCTAssertNil(twoPart.subtitle)
+        XCTAssertEqual(twoPart.body, "테스트카드 | 샘플상점(일시불)")
+
+        // 5. Body-only message whose merchant contains `" / "` after `"|"` must not be split
+        let bodyOnlyWithSlash = NotificationMessageSplitter.split(
+            "8,500원 결제 | 샘플카페 / 강남점 잔액 100,000원(테스트체크카드)"
+        )
+        XCTAssertEqual(bodyOnlyWithSlash.title, "")
+        XCTAssertNil(bodyOnlyWithSlash.subtitle)
+        XCTAssertEqual(bodyOnlyWithSlash.body, "8,500원 결제 | 샘플카페 / 강남점 잔액 100,000원(테스트체크카드)")
+
+        // 6. Newline-separated `[제목]\n[본문]`
+        let newlineSplit = NotificationMessageSplitter.split(
+            "1,100원 결제\n테스트카드 | 샘플상점(일시불)"
+        )
+        XCTAssertEqual(newlineSplit.title, "1,100원 결제")
+        XCTAssertNil(newlineSplit.subtitle)
+        XCTAssertEqual(newlineSplit.body, "테스트카드 | 샘플상점(일시불)")
+    }
+
+    func testNoiseFilterRejectsLotteryAlertsAndFastPathNormalizesMultilinePatternB() {
+        XCTAssertFalse(
+            NotificationNoiseFilter.evaluate(
+                title: "소비 복권",
+                subtitle: nil,
+                body: "소비 복권 1장 받았어요. 바로 긁어보세요."
+            ).isAccepted
+        )
+        XCTAssertFalse(
+            NotificationNoiseFilter.evaluate(
+                title: "소비 복권",
+                subtitle: nil,
+                body: "소비 복권 1,000원 받았어요"
+            ).isAccepted
+        )
+
+        let multiline = TossNotificationFastPathParser.parse(
+            title: "25원 캐시백",
+            subtitle: nil,
+            body: "8,500원 결제 | 샘플교통(모바일\n결제) 잔액 100,000원(테스트은행\n체크카드)"
+        )
+        XCTAssertEqual(multiline?.pattern, .patternB)
+        XCTAssertEqual(multiline?.amount, 8_500)
+        XCTAssertEqual(multiline?.type, .expense)
+        XCTAssertEqual(multiline?.merchant, "샘플교통(모바일 결제)")
+        XCTAssertEqual(multiline?.accountHint, "테스트은행 체크카드")
+        XCTAssertEqual(multiline?.cashbackAmount, 25)
+    }
+
+    @MainActor
+    func testProcessMessageHandlesPatternAPatternBCashbackNoiseAndAccountPickerOverride() async throws {
+        let container = try AppModelContainer.makeInMemoryContainer()
+        let context = ModelContext(container)
+        try DefaultDataSeeder.seedIfNeeded(in: context)
+
+        let checkCard = Account(name: "테스트은행체크카드", type: .debit, isDefaultApplePay: false)
+        let pickedCard = Account(name: "지정카드", type: .credit, isDefaultApplePay: false)
+        context.insert(checkCard)
+        context.insert(pickedCard)
+        try context.save()
+
+        let mockAI = MockAIParser()
+        mockAI.classifyResult = .success("교통")
+
+        // 1. Unified message Type 2 (cashback + payment + balance + space-different card name)
+        let cashbackResult = await TransactionPipelineService.processMessage(
+            message: "25원 캐시백 /  / 8,500원 결제 | 샘플교통(모바일결제) 잔액 100,000원(테스트은행 체크카드)",
+            receivedAt: Date(timeIntervalSince1970: 1_798_400_000),
+            in: context,
+            aiParser: mockAI
+        )
+        XCTAssertEqual(cashbackResult, .saved(merchant: "샘플교통(모바일결제)", amount: 8_500, type: .expense))
+        XCTAssertEqual(mockAI.parseCallCount, 0)
+
+        let allTxsAfterCashback = try context.fetch(FetchDescriptor<Transaction>())
+        let expenseTx = try XCTUnwrap(allTxsAfterCashback.first(where: { $0.type == .expense }))
+        let cashbackTx = try XCTUnwrap(allTxsAfterCashback.first(where: { $0.type == .income }))
+        XCTAssertEqual(expenseTx.amount, 8_500)
+        XCTAssertEqual(expenseTx.account?.id, checkCard.id, "Whitespace-insensitive card name should match account")
+        XCTAssertEqual(cashbackTx.amount, 25)
+        XCTAssertEqual(cashbackTx.account?.id, checkCard.id)
+        XCTAssertEqual(cashbackTx.category?.name, "환급·캐시백")
+
+        // 2. Unified message Type 1 with explicit Shortcuts `계좌` picker accountId override
+        mockAI.classifyResult = .success("식비")
+        let patternAResult = await TransactionPipelineService.processMessage(
+            message: "1,100원 결제 /  / 테스트카드 | 샘플식당(일시불)",
+            accountId: pickedCard.id,
+            accountName: pickedCard.name,
+            receivedAt: Date(timeIntervalSince1970: 1_798_401_000),
+            in: context,
+            aiParser: mockAI
+        )
+        XCTAssertEqual(patternAResult, .saved(merchant: "샘플식당", amount: 1_100, type: .expense))
+        let patternATx = try XCTUnwrap(
+            context.fetch(FetchDescriptor<Transaction>()).first(where: { $0.merchant == "샘플식당" })
+        )
+        XCTAssertEqual(patternATx.account?.id, pickedCard.id, "Explicit account picker selection must take priority")
+
+        // 3. Unified noise message filtered at Stage 1 with zero AI calls
+        let noiseResult = await TransactionPipelineService.processMessage(
+            message: "소비 복권 /  / 소비 복권 1장 받았어요. 바로 긁어보세요.",
+            receivedAt: Date(timeIntervalSince1970: 1_798_402_000),
+            in: context,
+            aiParser: mockAI
+        )
+        guard case .filtered = noiseResult else {
+            return XCTFail("Expected lottery noise message to be filtered")
+        }
+        XCTAssertEqual(mockAI.parseCallCount, 0)
+    }
+}
+

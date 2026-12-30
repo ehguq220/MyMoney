@@ -38,8 +38,8 @@ enum TossNotificationFastPathParser {
     /// Strictly extracts amounts immediately preceding `원\s*결제` or `원\s*취소` and never confuses
     /// cashback (`<N>캐시백`) or remaining balance (`잔액 <N>원`) numbers with the payment amount.
     static func parse(title: String, subtitle: String?, body: String) -> TossFastPathResult? {
-        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTitle = collapseWhitespace(title)
+        let trimmedBody = collapseWhitespace(body)
         _ = subtitle
 
         guard let pipeIndex = trimmedBody.firstIndex(of: "|") else {
@@ -196,5 +196,11 @@ enum TossNotificationFastPathParser {
             cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return cleaned.trimmingCharacters(in: CharacterSet(charactersIn: "·- ").union(.whitespacesAndNewlines))
+    }
+
+    private static func collapseWhitespace(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

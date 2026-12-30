@@ -134,12 +134,50 @@ enum TransactionPipelineService {
         }
     }
 
-    // MARK: - Track B (Notification)
+    // MARK: - Track B (Notification & Unified Message)
+
+    static func handleMessageIntent(
+        message: String,
+        accountId: UUID? = nil,
+        accountName: String? = nil
+    ) async -> PipelineExecutionResult {
+        let context = ModelContext(AppModelContainer.shared)
+        return await processMessage(
+            message: message,
+            accountId: accountId,
+            accountName: accountName,
+            receivedAt: .now,
+            in: context,
+            aiParser: AppleFoundationModelParser()
+        )
+    }
+
+    static func processMessage(
+        message: String,
+        accountId: UUID? = nil,
+        accountName: String? = nil,
+        receivedAt: Date = .now,
+        in context: ModelContext,
+        aiParser: any AIParserProtocol = AppleFoundationModelParser()
+    ) async -> PipelineExecutionResult {
+        let split = NotificationMessageSplitter.split(message)
+        return await processNotification(
+            title: split.title,
+            subtitle: split.subtitle,
+            body: split.body,
+            accountId: accountId,
+            accountName: accountName,
+            receivedAt: receivedAt,
+            in: context,
+            aiParser: aiParser
+        )
+    }
 
     static func handleNotificationIntent(
         title: String,
         subtitle: String?,
         body: String,
+        accountId: UUID? = nil,
         accountName: String?
     ) async -> PipelineExecutionResult {
         let context = ModelContext(AppModelContainer.shared)
@@ -147,6 +185,7 @@ enum TransactionPipelineService {
             title: title,
             subtitle: subtitle,
             body: body,
+            accountId: accountId,
             accountName: accountName,
             receivedAt: .now,
             in: context,
@@ -158,6 +197,7 @@ enum TransactionPipelineService {
         title: String,
         subtitle: String?,
         body: String,
+        accountId: UUID? = nil,
         accountName: String?,
         receivedAt: Date = .now,
         in context: ModelContext,
@@ -233,6 +273,7 @@ enum TransactionPipelineService {
                 )
 
                 let matchedAccount = matchAccount(
+                    explicitAccountId: accountId,
                     explicitName: accountName,
                     accountHint: fastMatch.accountHint,
                     accounts: accounts
@@ -350,6 +391,7 @@ enum TransactionPipelineService {
             )
 
             let matchedAccount = matchAccount(
+                explicitAccountId: accountId,
                 explicitName: accountName,
                 accountHint: parsed.accountHint,
                 accounts: accounts
@@ -584,10 +626,17 @@ enum TransactionPipelineService {
     }
 
     private static func matchAccount(
+        explicitAccountId: UUID? = nil,
         explicitName: String?,
         accountHint: String?,
         accounts: [Account]
     ) -> Account? {
+        if let explicitAccountId,
+           let matchedById = accounts.first(where: { $0.id == explicitAccountId })
+        {
+            return matchedById
+        }
+
         let candidates = [explicitName, accountHint]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -596,14 +645,37 @@ enum TransactionPipelineService {
             if let exact = accounts.first(where: { $0.name.localizedCaseInsensitiveCompare(candidate) == .orderedSame }) {
                 return exact
             }
+            let normalizedCandidate = stripWhitespace(candidate)
+            if !normalizedCandidate.isEmpty,
+               let normalizedExact = accounts.first(where: {
+                   stripWhitespace($0.name).localizedCaseInsensitiveCompare(normalizedCandidate) == .orderedSame
+               })
+            {
+                return normalizedExact
+            }
             if let partial = accounts.first(where: {
                 $0.name.localizedCaseInsensitiveContains(candidate) ||
                 candidate.localizedCaseInsensitiveContains($0.name)
             }) {
                 return partial
             }
+            if !normalizedCandidate.isEmpty,
+               let normalizedPartial = accounts.first(where: {
+                   let normalizedAccount = stripWhitespace($0.name)
+                   return !normalizedAccount.isEmpty && (
+                       normalizedAccount.localizedCaseInsensitiveContains(normalizedCandidate) ||
+                       normalizedCandidate.localizedCaseInsensitiveContains(normalizedAccount)
+                   )
+               })
+            {
+                return normalizedPartial
+            }
         }
         return nil
+    }
+
+    private static func stripWhitespace(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
     }
 
     private static func formatNotificationRawInput(

@@ -34,6 +34,7 @@ enum NotificationNoiseFilter {
         "출고",
         "배달완료",
         "도착예정",
+        "복권",
     ]
 
     private static let strongPaymentIndicators: [String] = [
